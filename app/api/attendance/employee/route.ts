@@ -9,6 +9,7 @@ import { Employee } from "@/models/Employee";
 import { AttendanceVerification } from "@/models/AttendanceVerification";
 import { FaceEnrollment } from "@/models/FaceEnrollment";
 import { haversineDistanceMeters } from "@/lib/attendance";
+import { ensureMissingEmployeesAreAbsent } from "@/lib/auto-absence";
 import { faceVerificationProvider } from "@/lib/attendance-verification";
 import { randomUUID } from "crypto";
 import { Types } from "mongoose";
@@ -21,12 +22,39 @@ export async function GET() {
   const employeeId = getEmployeeIdFromAuthToken(cookieStore.get(employeeAuthCookieName)?.value);
   if (!employeeId) return NextResponse.json({ error: "Employee authentication required" }, { status: 401 });
   await connectToDatabase();
+  await ensureMissingEmployeesAreAbsent();
   const [employee, branch, events] = await Promise.all([
-    Employee.findById(employeeId).select("name role employeeId").lean(),
+    Employee.findById(employeeId).select("name role employeeId").lean<{ name: string; role?: string; employeeId?: string } | null>(),
     AttendanceBranch.findOne({ enabled: true }).lean(),
     AttendanceEvent.find({ employeeId }).sort({ occurredAt: -1 }).limit(20).lean(),
   ]);
-  return NextResponse.json({ employeeId, employee, branch, events });
+  const attendanceDateParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(new Date());
+  const part = (type: string) => attendanceDateParts.find((item) => item.type === type)?.value || "";
+  const attendanceMonth = `${part("year")}-${part("month")}`;
+  const attendanceHistoryAvailable = employee
+    ? await Employee.countDocuments({ name: employee.name }) === 1
+    : false;
+  const attendanceHistory = attendanceHistoryAvailable && employee
+    ? await Attendance.find({
+      employeeName: employee.name,
+      date: { $regex: `^${attendanceMonth}` },
+    }).sort({ date: -1 }).limit(31).lean()
+    : [];
+  return NextResponse.json({
+    employeeId,
+    employee,
+    branch,
+    events,
+    attendanceHistoryAvailable,
+    attendanceHistory: attendanceHistory.map((record) => ({
+      ...record,
+      status: record.status === "Leave" ? "Absent" : record.status,
+    })),
+  });
 }
 
 export async function POST(request: Request) {
@@ -179,6 +207,7 @@ export async function POST(request: Request) {
     if (result.status !== "verified") return NextResponse.json({ status: result.status, reason: result.reason }, { status: 422 });
     let whatsappStatus: Awaited<ReturnType<typeof sendVerifiedAttendanceWhatsapp>> = { status: "skipped", reason: "not_configured" };
     let whatsappLink: string | undefined;
+    let attendanceRecord: { date: string; status: string; note?: string } | null = null;
     if (eventType === "check_in") {
       const employee = await Employee.findById(employeeId).select("name phone whatsappOptIn").lean<{ name: string; phone?: string; whatsappOptIn?: boolean }>();
       if (!employee) return NextResponse.json({ error: "Employee record not found" }, { status: 404 });
@@ -198,16 +227,28 @@ export async function POST(request: Request) {
         minute: "2-digit",
       });
 
-      await Attendance.findOneAndUpdate(
-        { employeeName: employee.name, date: attendanceDate },
-        {
-          $set: {
-            status: "Present",
-            note: `GPS and face verified check-in at ${checkedInTime} IST`,
+      let savedAttendance;
+      try {
+        savedAttendance = await Attendance.findOneAndUpdate(
+          { employeeName: employee.name, date: attendanceDate, status: { $ne: "Absent" } },
+          {
+            $set: {
+              status: "Present",
+              note: `GPS and face verified check-in at ${checkedInTime} IST`,
+            },
           },
-        },
-        { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
-      );
+          { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+        );
+      } catch (error) {
+        if (!(typeof error === "object" && error !== null && "code" in error && error.code === 11000)) throw error;
+        savedAttendance = await Attendance.findOne({ employeeName: employee.name, date: attendanceDate });
+      }
+      if (!savedAttendance) throw new Error("Attendance record could not be loaded after check-in");
+      attendanceRecord = {
+        date: savedAttendance.date,
+        status: savedAttendance.status,
+        note: savedAttendance.note,
+      };
 
       if (employee) {
         whatsappStatus = await sendVerifiedAttendanceWhatsapp({
@@ -216,13 +257,14 @@ export async function POST(request: Request) {
           whatsappOptIn: employee.whatsappOptIn === true,
           eventType,
           occurredAt: checkedInAt,
+          attendanceStatus: attendanceRecord.status === "Present" ? "Present" : "Absent",
         });
         if (whatsappStatus.status === "skipped" && whatsappStatus.reason === "not_configured" && employee.whatsappOptIn === true) {
           const digits = (employee.phone || "").replace(/\D/g, "");
           if (digits) {
             const to = digits.length === 10 ? `91${digits}` : digits;
             const time = new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
-            const message = `Jain Sales Corporation\n\nDear ${employee.name},\n\nYour Check-in was successfully verified at ${time}.\n\nStatus: PRESENT\n\nRegards,\nJain Sales Corporation`;
+            const message = `Jain Sales Corporation\n\nDear ${employee.name},\n\nYour Check-in was successfully verified at ${time}.\n\nStatus: ${attendanceRecord.status.toUpperCase()}\n\nRegards,\nJain Sales Corporation`;
             whatsappLink = `https://wa.me/${to}?text=${encodeURIComponent(message)}`;
           }
         }
@@ -234,6 +276,7 @@ export async function POST(request: Request) {
       verificationId: verification._id,
       whatsapp: whatsappStatus,
       whatsappLink,
+      attendanceRecord,
     });
   } catch (error) {
     console.error("Failed to record attendance", error);

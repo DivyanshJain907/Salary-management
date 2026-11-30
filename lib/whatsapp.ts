@@ -9,6 +9,7 @@ export async function sendVerifiedAttendanceWhatsapp(input: {
   whatsappOptIn: boolean;
   eventType: "check_in" | "check_out";
   occurredAt: Date;
+  attendanceStatus?: "Present" | "Absent";
 }) : Promise<WhatsAppSendResult> {
   const accessToken = process.env.WHATSAPP_CLOUD_ACCESS_TOKEN;
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
@@ -24,7 +25,8 @@ export async function sendVerifiedAttendanceWhatsapp(input: {
     timeStyle: "short",
   });
   const action = input.eventType === "check_in" ? "Check-in" : "Check-out";
-  const message = `Jain Sales Corporation\n\nDear ${input.employeeName},\n\nYour ${action} was successfully verified at ${time}.\n\nStatus: PRESENT\n\nRegards,\nJain Sales Corporation`;
+  const attendanceStatus = input.attendanceStatus || "Present";
+  const message = `Jain Sales Corporation\n\nDear ${input.employeeName},\n\nYour ${action} was successfully verified at ${time}.\n\nStatus: ${attendanceStatus.toUpperCase()}\n\nRegards,\nJain Sales Corporation`;
   const apiVersion = process.env.WHATSAPP_API_VERSION || "v21.0";
 
   try {

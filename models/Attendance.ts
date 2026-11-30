@@ -4,7 +4,7 @@ const attendanceSchema = new Schema(
   {
     employeeName: { type: String, required: true, trim: true },
     date: { type: String, required: true },
-    status: { type: String, enum: ["Present", "Absent", "Leave"], required: true },
+    status: { type: String, enum: ["Present", "Absent"], required: true },
     note: { type: String, trim: true, default: "" },
   },
   { timestamps: true },

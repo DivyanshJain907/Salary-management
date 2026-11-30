@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
+import { authCookieName, isValidAuthToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Attendance } from "@/models/Attendance";
 
@@ -20,21 +22,50 @@ export async function POST(request: Request) {
     const body = await request.json();
     const employeeName = typeof body.employeeName === "string" ? body.employeeName.trim() : "";
     const date = typeof body.date === "string" ? body.date : "";
-    const status = body.status;
+    const requestedStatus = body.status;
+    const status = requestedStatus === "Leave" ? "Absent" : requestedStatus;
     const note = typeof body.note === "string" ? body.note.trim() : "";
 
-    if (!employeeName || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !["Present", "Absent", "Leave"].includes(status)) {
-      return NextResponse.json({ error: "Employee, date, and attendance status are required" }, { status: 400 });
+    if (!employeeName || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !["Present", "Absent"].includes(status)) {
+      return NextResponse.json({ error: "Employee, date, and status must be Present or Absent" }, { status: 400 });
     }
 
     await connectToDatabase();
-    const record = await Attendance.create({ employeeName, date, status, note });
-    return NextResponse.json(record, { status: 201 });
-  } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && error.code === 11000) {
-      return NextResponse.json({ error: "Attendance is already recorded for this employee and date" }, { status: 409 });
+    const filter = { employeeName, date };
+    let created = false;
+    try {
+      const update = await Attendance.updateOne(
+        filter,
+        { $set: { status, note } },
+        { upsert: true, runValidators: true },
+      );
+      created = update.upsertedCount > 0;
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === 11000)) throw error;
+      const update = await Attendance.updateOne(filter, { $set: { status, note } }, { runValidators: true });
+      if (update.matchedCount === 0) throw error;
     }
+    const record = await Attendance.findOne(filter).lean();
+    if (!record) throw new Error("Attendance record was not available after saving");
+    return NextResponse.json(record, { status: created ? 201 : 200 });
+  } catch (error: unknown) {
     console.error("Failed to record attendance", error);
     return NextResponse.json({ error: "Unable to record attendance" }, { status: 500 });
+  }
+}
+
+export async function PATCH() {
+  const cookieStore = await cookies();
+  if (!isValidAuthToken(cookieStore.get(authCookieName)?.value)) {
+    return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+  }
+
+  try {
+    await connectToDatabase();
+    const result = await Attendance.updateMany({ status: "Leave" }, { $set: { status: "Absent" } });
+    return NextResponse.json({ migratedRecords: result.modifiedCount });
+  } catch (error) {
+    console.error("Failed to normalize legacy attendance statuses", error);
+    return NextResponse.json({ error: "Unable to update attendance statuses" }, { status: 500 });
   }
 }

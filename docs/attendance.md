@@ -6,6 +6,7 @@ The attendance module is isolated from the existing payroll records and salary c
 
 - `/attendance` is an admin-only configuration, employee-access provisioning, and verification-review dashboard.
 - `/employee/attendance` provides employee sign-in using the existing employee record `_id` and an admin-provisioned password.
+- The payroll dashboard's `Attendance & leave` calendar lets an admin edit an existing employee/date status and its reason/note.
 - `AttendanceBranch` stores the configurable branch, geofence, shift, and policy settings.
 - `AttendanceEvent`, `AttendanceVerification`, and `FaceEnrollment` are isolated attendance collections.
 - GPS coordinates are intentionally blank on first use. An administrator must enter both coordinates before GPS checks can be enabled.
@@ -24,10 +25,19 @@ The attendance module is isolated from the existing payroll records and salary c
 
 Employee authentication extends the existing session approach with a role-specific signed cookie. It does not create duplicate employee records or accept a client-supplied employee ID for attendance requests.
 
+## Automatic absence
+
+At 11:59 AM Asia/Kolkata every day, employees without an attendance record for that date are marked `Absent`. Existing manual or verified attendance records are preserved. A verified check-in after the cutoff does not change that day's status from `Absent`.
+
+- A local/self-hosted Node.js server runs the scheduler through Next.js instrumentation while the server is running. An employee profile request after the cutoff also triggers an idempotent backfill for that date.
+- Vercel deployments use the daily cron in `vercel.json` (06:29 UTC = 11:59 AM IST). Set a strong `CRON_SECRET` environment variable in the deployment; the scheduled endpoint rejects requests without its matching bearer token.
+- This runs on all calendar days. Names shared by multiple employee records are skipped because the legacy attendance record key is employee name plus date; the scheduler reports the number skipped without logging employee names.
+- The employee attendance page refreshes its history after the daily cutoff. Payroll deduction formulas are unchanged.
+
 ## Model and image-retention policy
 
 Raw selfies and video are not stored by the current foundation. `FaceEnrollment.representationCiphertext` is excluded from normal queries and must remain encrypted if a reviewed provider is added. Do not log raw images, embeddings, passwords, or provider credentials. Define a documented retention period and deletion process before collecting biometric data.
 
 ## Rollback
 
-The module can be disabled by removing the Attendance navigation link and leaving its isolated collections unused. Existing payroll APIs, salary calculations, employee records, and the original manual attendance API are not modified by this foundation.
+The automatic absence behavior can be disabled by removing its Vercel cron and local instrumentation scheduler. Existing payroll formulas and employee records remain unchanged.

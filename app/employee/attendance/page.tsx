@@ -6,6 +6,25 @@ import { useEffect, useRef, useState } from "react";
 import { getFaceDescriptor, getFaceProcessingError } from "@/lib/browser-face";
 
 type CaptureState = "idle" | "requesting" | "ready" | "failed";
+type AttendanceHistoryRecord = { date: string; status: string; note?: string };
+
+function getIndiaAttendanceTime() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find((item) => item.type === type)?.value || "";
+  return {
+    date: `${part("year")}-${part("month")}-${part("day")}`,
+    hour: Number(part("hour")),
+    minute: Number(part("minute")),
+  };
+}
 
 export default function EmployeeAttendancePage() {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -27,6 +46,8 @@ export default function EmployeeAttendancePage() {
   const [attendanceMessage, setAttendanceMessage] = useState("");
   const [whatsappLink, setWhatsappLink] = useState("");
   const [selfieDescriptor, setSelfieDescriptor] = useState<number[]>([]);
+  const [attendanceHistory, setAttendanceHistory] = useState<AttendanceHistoryRecord[]>([]);
+  const [attendanceHistoryAvailable, setAttendanceHistoryAvailable] = useState(true);
 
   useEffect(() => () => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -49,11 +70,38 @@ export default function EmployeeAttendancePage() {
           const result = await response.json();
           setAuthenticated(true);
           setEmployeeName(result.employee?.name || "");
+          setAttendanceHistory(Array.isArray(result.attendanceHistory) ? result.attendanceHistory : []);
+          setAttendanceHistoryAvailable(result.attendanceHistoryAvailable !== false);
         })
         .catch(() => undefined);
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    let refreshedDate = "";
+    let refreshing = false;
+    const refreshAfterCutoff = async () => {
+      const { date, hour, minute } = getIndiaAttendanceTime();
+      if (hour < 11 || (hour === 11 && minute < 59) || refreshedDate === date || refreshing) return;
+      refreshing = true;
+      try {
+        const response = await fetch("/api/attendance/employee");
+        if (!response.ok) throw new Error("Unable to refresh attendance after the daily cutoff");
+        const result = await response.json();
+        setAttendanceHistory(Array.isArray(result.attendanceHistory) ? result.attendanceHistory : []);
+        setAttendanceHistoryAvailable(result.attendanceHistoryAvailable !== false);
+        refreshedDate = date;
+      } finally {
+        refreshing = false;
+      }
+    };
+    const timer = window.setInterval(() => {
+      void refreshAfterCutoff().catch(() => setEmployeeMessage("Unable to refresh today's attendance status."));
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [authenticated]);
 
   const login = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -70,6 +118,15 @@ export default function EmployeeAttendancePage() {
       setAuthenticated(true);
       setEmployeeName(result.name);
       setLoginPassword("");
+      try {
+        const profileResponse = await fetch("/api/attendance/employee");
+        if (!profileResponse.ok) throw new Error("Unable to load attendance history");
+        const profile = await profileResponse.json();
+        setAttendanceHistory(Array.isArray(profile.attendanceHistory) ? profile.attendanceHistory : []);
+        setAttendanceHistoryAvailable(profile.attendanceHistoryAvailable !== false);
+      } catch {
+        setEmployeeMessage("Signed in, but attendance history could not be loaded.");
+      }
     } catch (error) {
       setEmployeeMessage(error instanceof Error ? error.message : "Unable to sign in");
     } finally {
@@ -211,6 +268,14 @@ export default function EmployeeAttendancePage() {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || result.reason || "Attendance could not be recorded");
+      if (eventType === "check_in" && result.attendanceRecord?.date && result.attendanceRecord?.status) {
+        const record: AttendanceHistoryRecord = {
+          date: result.attendanceRecord.date,
+          status: result.attendanceRecord.status === "Leave" ? "Absent" : result.attendanceRecord.status,
+          note: result.attendanceRecord.note,
+        };
+        setAttendanceHistory((current) => [record, ...current.filter((item) => item.date !== record.date)]);
+      }
       setWhatsappLink(typeof result.whatsappLink === "string" ? result.whatsappLink : "");
       const whatsappMessage =
         result.whatsapp?.status === "sent"
@@ -224,7 +289,11 @@ export default function EmployeeAttendancePage() {
                 : result.whatsapp?.reason === "phone_missing"
                   ? " WhatsApp confirmation could not be sent because the employee phone is missing."
                   : "";
-      setAttendanceMessage(`${eventType === "check_in" ? "Check-in" : "Check-out"} verified.${whatsappMessage}`);
+      const autoAbsentMessage = result.attendanceRecord?.status === "Absent"
+        && result.attendanceRecord?.note?.startsWith("Automatically marked absent at 11:59")
+        ? " Today's attendance remains Absent because the 11:59 AM IST cutoff passed."
+        : "";
+      setAttendanceMessage(`${eventType === "check_in" ? "Check-in" : "Check-out"} verified.${autoAbsentMessage}${whatsappMessage}`);
     } catch (error) {
       setAttendanceMessage(error instanceof Error ? error.message : "Attendance could not be recorded");
     } finally {
@@ -284,6 +353,19 @@ export default function EmployeeAttendancePage() {
             <button onClick={() => submitAttendance("check_out")} disabled={!authenticated || !selfie || selfieDescriptor.length !== 128 || submitting} className="rounded-lg border border-blue-600 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50">Check out</button>
           </div>
         </section>
+        {authenticated && <section className="mt-4 rounded-xl border bg-white p-5 shadow-sm">
+          <h2 className="font-semibold">My attendance this month</h2>
+          {!attendanceHistoryAvailable
+            ? <p className="mt-3 text-sm text-slate-500">Attendance history is unavailable because this employee name is shared by multiple accounts. Ask an administrator to review the employee records.</p>
+            : attendanceHistory.length === 0
+              ? <p className="mt-3 text-sm text-slate-500">No attendance records for this month yet.</p>
+              : <ul className="mt-3 divide-y">
+                {attendanceHistory.map((record) => <li key={record.date} className="flex items-start justify-between gap-3 py-3">
+                  <div><p className="text-sm font-medium">{new Date(`${record.date}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })}</p>{record.note && <p className="mt-1 text-xs text-slate-500">{record.note}</p>}</div>
+                  <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${record.status === "Present" ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}`}>{record.status === "Present" ? "Present" : "Absent"}</span>
+                </li>)}
+              </ul>}
+        </section>}
       </div>
     </main>
   );
