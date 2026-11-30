@@ -224,7 +224,7 @@ export default function EmployeeAttendancePage() {
     setAttendanceMessage("Processing the fresh selfie...");
     void (async () => {
       try {
-        const image = new Image();
+        const image = document.createElement("img");
         image.src = imageData;
         await image.decode();
         const descriptor = await getFaceDescriptor(image);
