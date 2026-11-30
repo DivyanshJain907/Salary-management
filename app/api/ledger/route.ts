@@ -16,7 +16,12 @@ export async function GET() {
       Payment.find().select("employeeName amount date method status").sort({ date: -1 }).lean(),
       Attendance.find().select("employeeName date status").lean(),
     ]);
-    const payrollMonth = new Date().toISOString().slice(0, 7);
+    const payrollMonthParts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+    }).formatToParts(new Date());
+    const payrollMonth = `${payrollMonthParts.find((part) => part.type === "year")?.value}-${payrollMonthParts.find((part) => part.type === "month")?.value}`;
 
     const names = new Set([
       ...employees.map((employee) => employee.name),
@@ -27,13 +32,18 @@ export async function GET() {
       const employee = employees.find((item) => item.name === name);
       const employeeAdvances = advances.filter((item) => item.employeeName === name);
       const employeePayments = payments.filter((item) => item.employeeName === name);
-      const leaveDays = attendance.filter((item) => item.employeeName === name && item.date.startsWith(payrollMonth) && ["Leave", "Absent"].includes(item.status)).length;
+      const monthAttendance = attendance.filter((item) => item.employeeName === name && item.date.startsWith(payrollMonth));
+      const presentDays = monthAttendance.filter((item) => item.status === "Present").length;
+      const leaveDays = monthAttendance.filter((item) => ["Leave", "Absent"].includes(item.status)).length;
       const unpaidLeaveDays = Math.max(leaveDays - (employee?.totalLeaveAllowance || 0), 0);
       const leaveDeduction = unpaidLeaveDays * ((employee?.salary || 0) / 26);
       return {
         employeeName: name,
         salary: employee?.salary || 0,
         leaveAllowance: employee?.totalLeaveAllowance || 0,
+        attendanceMonth: payrollMonth,
+        presentDays,
+        totalAttendanceDays: monthAttendance.length,
         leaveDays,
         unpaidLeaveDays,
         leaveDeduction,

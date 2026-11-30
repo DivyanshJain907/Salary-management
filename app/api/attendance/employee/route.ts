@@ -4,6 +4,7 @@ import { employeeAuthCookieName, getEmployeeIdFromAuthToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
 import { AttendanceBranch } from "@/models/AttendanceBranch";
 import { AttendanceEvent } from "@/models/AttendanceEvent";
+import { Attendance } from "@/models/Attendance";
 import { Employee } from "@/models/Employee";
 import { AttendanceVerification } from "@/models/AttendanceVerification";
 import { FaceEnrollment } from "@/models/FaceEnrollment";
@@ -180,13 +181,41 @@ export async function POST(request: Request) {
     let whatsappLink: string | undefined;
     if (eventType === "check_in") {
       const employee = await Employee.findById(employeeId).select("name phone whatsappOptIn").lean<{ name: string; phone?: string; whatsappOptIn?: boolean }>();
+      if (!employee) return NextResponse.json({ error: "Employee record not found" }, { status: 404 });
+
+      const attendanceDateParts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).formatToParts(new Date());
+      const part = (type: string) => attendanceDateParts.find((item) => item.type === type)?.value || "";
+      const attendanceDate = `${part("year")}-${part("month")}-${part("day")}`;
+      const checkedInAt = new Date();
+      const checkedInTime = checkedInAt.toLocaleTimeString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+
+      await Attendance.findOneAndUpdate(
+        { employeeName: employee.name, date: attendanceDate },
+        {
+          $set: {
+            status: "Present",
+            note: `GPS and face verified check-in at ${checkedInTime} IST`,
+          },
+        },
+        { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+      );
+
       if (employee) {
         whatsappStatus = await sendVerifiedAttendanceWhatsapp({
           employeeName: employee.name,
           phone: employee.phone,
           whatsappOptIn: employee.whatsappOptIn === true,
           eventType,
-          occurredAt: new Date(),
+          occurredAt: checkedInAt,
         });
         if (whatsappStatus.status === "skipped" && whatsappStatus.reason === "not_configured" && employee.whatsappOptIn === true) {
           const digits = (employee.phone || "").replace(/\D/g, "");
