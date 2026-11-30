@@ -5,6 +5,16 @@ export async function getFaceDescriptor(image: HTMLImageElement): Promise<number
   if (!faceApiPromise) faceApiPromise = import("@vladmandic/face-api");
   const faceapi = await faceApiPromise;
 
+  await faceapi.tf.ready();
+  if (!faceapi.tf.getBackend()) {
+    const webglReady = await faceapi.tf.setBackend("webgl").catch(() => false);
+    if (!webglReady) {
+      const cpuReady = await faceapi.tf.setBackend("cpu").catch(() => false);
+      if (!cpuReady) throw new Error("No supported face-processing backend is available in this browser.");
+    }
+    await faceapi.tf.ready();
+  }
+
   if (!modelsLoaded) {
     await Promise.all([
       faceapi.nets.tinyFaceDetector.loadFromUri("/models"),
@@ -26,4 +36,9 @@ export async function getFaceDescriptor(image: HTMLImageElement): Promise<number
     if (result) return Array.from(result.descriptor);
   }
   return null;
+}
+
+export function getFaceProcessingError(error: unknown) {
+  if (error instanceof Error && error.message) return error.message;
+  return "Unknown face-processing error";
 }

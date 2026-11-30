@@ -3,7 +3,7 @@
 import { AlertTriangle, ArrowLeft, CheckCircle2, KeyRound, MapPin, Navigation, Pencil, RefreshCw, Save, ShieldCheck, Upload } from "lucide-react";
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { getFaceDescriptor } from "@/lib/browser-face";
+import { getFaceDescriptor, getFaceProcessingError } from "@/lib/browser-face";
 
 type Branch = {
   _id?: string;
@@ -197,9 +197,9 @@ export default function AttendancePage() {
           return;
         }
         setEnrollmentDescriptor(descriptor);
-      } catch {
+      } catch (error) {
         setEnrollmentDescriptor([]);
-        setError("Unable to process the face reference photo.");
+        setError(`Face processing failed: ${getFaceProcessingError(error)}.`);
       } finally {
         setProcessingEnrollmentImage(false);
       }

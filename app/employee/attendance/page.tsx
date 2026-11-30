@@ -1,9 +1,9 @@
 "use client";
 
 import { Camera, Loader2, LogOut, MapPin } from "lucide-react";
-import Image from "next/image";
+import NextImage from "next/image";
 import { useEffect, useRef, useState } from "react";
-import { getFaceDescriptor } from "@/lib/browser-face";
+import { getFaceDescriptor, getFaceProcessingError } from "@/lib/browser-face";
 
 type CaptureState = "idle" | "requesting" | "ready" | "failed";
 
@@ -177,10 +177,10 @@ export default function EmployeeAttendancePage() {
           return;
         }
         setSelfieDescriptor(descriptor);
-        setAttendanceMessage(`Fresh selfie captured. Face detected. Movement challenge: ${direction}.`);
-      } catch {
+        setAttendanceMessage("Fresh selfie captured. Face detected.");
+      } catch (error) {
         setSelfieDescriptor([]);
-        setAttendanceMessage("Unable to process the selfie. Re-capture and try again.");
+        setAttendanceMessage(`Face processing failed: ${getFaceProcessingError(error)}. Check your connection and try again.`);
       }
     })();
   };
@@ -268,7 +268,7 @@ export default function EmployeeAttendancePage() {
             <div className={`rounded-lg border p-3 text-sm ${cameraState === "ready" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : cameraState === "failed" ? "border-rose-200 bg-rose-50 text-rose-800" : "bg-slate-50 text-slate-600"}`}>
               <div className="flex items-center gap-3"><Camera size={18} /> <span className="flex-1">{cameraMessage}</span><button onClick={cameraState === "ready" ? stopCamera : requestCamera} disabled={cameraState === "requesting"} className="rounded-md border bg-white px-3 py-1.5 text-xs font-medium disabled:opacity-60">{cameraState === "requesting" ? <Loader2 className="animate-spin" size={15} /> : cameraState === "ready" ? "Stop" : "Allow"}</button></div>
               {cameraState === "ready" && <div className="mt-4 overflow-hidden rounded-lg bg-slate-900">
-                {selfie ? <Image src={selfie} alt="Captured employee selfie" width={720} height={540} unoptimized className="aspect-[4/3] w-full object-cover" /> : <video ref={videoRef} autoPlay muted playsInline onLoadedMetadata={(event) => void event.currentTarget.play().catch(() => undefined)} className="aspect-[4/3] w-full object-cover" />}
+                {selfie ? <NextImage src={selfie} alt="Captured employee selfie" width={720} height={540} unoptimized className="aspect-[4/3] w-full object-cover" /> : <video ref={videoRef} autoPlay muted playsInline onLoadedMetadata={(event) => void event.currentTarget.play().catch(() => undefined)} className="aspect-[4/3] w-full object-cover" />}
                 <canvas ref={canvasRef} className="hidden" />
                 {selfie
                   ? <button onClick={retakeSelfie} className="mt-3 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Retake selfie</button>
