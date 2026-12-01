@@ -34,7 +34,7 @@ At 11:59 AM Asia/Kolkata, employees without an attendance record for that date a
 - Configure the weekly store-closure weekday in `/attendance` under **Branch and shift**. Until configured, automatic absence processing continues every calendar day. On the selected weekday, it creates no automatic `Absent` records.
 - Names shared by multiple employee records are skipped because the legacy attendance record key is employee name plus date; the scheduler reports the number skipped without logging employee names.
 - The employee attendance page refreshes its history after the daily cutoff. Payroll deduction formulas are unchanged.
-- Employee check-in and check-out are unavailable from 11:59 AM IST onward. The server enforces this cutoff; attendance corrections must be saved by an administrator. Check-out is shown and accepted only after a verified check-in on the same IST calendar day.
+- Employees can check in only once per IST calendar day. Employee check-in and check-out are unavailable from 11:59 AM IST onward. The server enforces these rules; attendance corrections must be saved by an administrator. Check-out is shown and accepted only after a verified check-in on the same IST calendar day.
 
 ## Model and image-retention policy
 

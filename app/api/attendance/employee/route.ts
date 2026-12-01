@@ -53,6 +53,7 @@ export async function GET() {
     employee,
     branch,
     events,
+    canCheckIn: !latestVerifiedAttendanceEvent,
     canCheckOut: latestVerifiedAttendanceEvent?.eventType === "check_in",
     attendanceHistoryAvailable,
     attendanceHistory: attendanceHistory.map((record) => ({
@@ -77,16 +78,17 @@ export async function POST(request: Request) {
     const eventType = body.eventType === "check_out" ? "check_out" : "check_in";
     const attendanceDate = getIndiaAttendanceTime().date;
     const attendanceDayStart = new Date(`${attendanceDate}T00:00:00+05:30`);
-    if (eventType === "check_out") {
-      const latestVerifiedAttendanceEvent = await AttendanceEvent.findOne({
-        employeeId,
-        eventType: { $in: ["check_in", "check_out"] },
-        status: "verified",
-        occurredAt: { $gte: attendanceDayStart },
-      }).sort({ occurredAt: -1 }).select("eventType").lean<{ eventType: string } | null>();
-      if (latestVerifiedAttendanceEvent?.eventType !== "check_in") {
-        return NextResponse.json({ error: "A verified check-in is required before checking out." }, { status: 409 });
-      }
+    const latestVerifiedAttendanceEvent = await AttendanceEvent.findOne({
+      employeeId,
+      eventType: { $in: ["check_in", "check_out"] },
+      status: "verified",
+      occurredAt: { $gte: attendanceDayStart },
+    }).sort({ occurredAt: -1 }).select("eventType").lean<{ eventType: string } | null>();
+    if (eventType === "check_in" && latestVerifiedAttendanceEvent) {
+      return NextResponse.json({ error: "A verified check-in has already been recorded today." }, { status: 409 });
+    }
+    if (eventType === "check_out" && latestVerifiedAttendanceEvent?.eventType !== "check_in") {
+      return NextResponse.json({ error: "A verified check-in is required before checking out." }, { status: 409 });
     }
     const latitude = typeof body.latitude === "number" ? body.latitude : NaN;
     const longitude = typeof body.longitude === "number" ? body.longitude : NaN;
@@ -154,11 +156,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ status: "failed", locationStatus, distanceMeters, error: failureReason }, { status: 422 });
     }
 
-    if (eventType === "check_in") {
-      const latestCheckIn = await AttendanceEvent.findOne({ employeeId, eventType: "check_in", status: "verified", occurredAt: { $gt: new Date(Date.now() - 20 * 60 * 60 * 1000) } }).lean();
-      if (latestCheckIn) return NextResponse.json({ error: "A verified check-in already exists recently" }, { status: 409 });
-    }
-
     const enrollment = await FaceEnrollment.findOne({ employeeId, status: "active" }).select("+referenceImage referenceImageMimeType +referenceDescriptor").lean<{ referenceImage?: Buffer; referenceImageMimeType?: string; referenceDescriptor?: number[] }>();
     if (!enrollment?.referenceImage || !enrollment.referenceDescriptor || enrollment.referenceDescriptor.length !== 128) {
       const verification = await AttendanceVerification.create({
@@ -203,6 +200,17 @@ export async function POST(request: Request) {
     const verifiedAt = new Date();
     if (result.status === "verified" && isAttendanceCutoffReached(verifiedAt)) {
       return NextResponse.json({ error: "Employee attendance closes at 11:59 AM IST. Contact an administrator to update today's attendance." }, { status: 403 });
+    }
+    if (result.status === "verified" && eventType === "check_in") {
+      const existingCheckIn = await AttendanceEvent.exists({
+        employeeId,
+        eventType: "check_in",
+        status: "verified",
+        occurredAt: { $gte: attendanceDayStart },
+      });
+      if (existingCheckIn) {
+        return NextResponse.json({ error: "A verified check-in has already been recorded today." }, { status: 409 });
+      }
     }
     const verification = await AttendanceVerification.create({
       sessionId: verificationSessionId,

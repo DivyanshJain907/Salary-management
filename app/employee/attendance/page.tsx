@@ -31,6 +31,7 @@ export default function EmployeeAttendancePage() {
   const [selfieDescriptor, setSelfieDescriptor] = useState<number[]>([]);
   const [attendanceHistory, setAttendanceHistory] = useState<AttendanceHistoryRecord[]>([]);
   const [attendanceHistoryAvailable, setAttendanceHistoryAvailable] = useState(true);
+  const [canCheckIn, setCanCheckIn] = useState(true);
   const [canCheckOut, setCanCheckOut] = useState(false);
   const [cutoffReached, setCutoffReached] = useState(false);
 
@@ -57,6 +58,7 @@ export default function EmployeeAttendancePage() {
           setEmployeeName(result.employee?.name || "");
           setAttendanceHistory(Array.isArray(result.attendanceHistory) ? result.attendanceHistory : []);
           setAttendanceHistoryAvailable(result.attendanceHistoryAvailable !== false);
+          setCanCheckIn(result.canCheckIn !== false);
           setCanCheckOut(result.canCheckOut === true);
           setCutoffReached(isAttendanceCutoffReached());
         })
@@ -67,20 +69,26 @@ export default function EmployeeAttendancePage() {
 
   useEffect(() => {
     if (!authenticated) return;
-    let refreshedDate = "";
+    let displayedDate = getIndiaAttendanceTime().date;
+    let refreshedAfterCutoffDate = "";
     let refreshing = false;
     const refreshAfterCutoff = async () => {
       const { date, hour, minute } = getIndiaAttendanceTime();
-      if (hour < 11 || (hour === 11 && minute < 59) || refreshedDate === date || refreshing) return;
+      const cutoffReached = hour > 11 || (hour === 11 && minute >= 59);
+      const dayChanged = date !== displayedDate;
+      const cutoffRefreshDue = cutoffReached && refreshedAfterCutoffDate !== date;
+      if ((!dayChanged && !cutoffRefreshDue) || refreshing) return;
       refreshing = true;
       try {
         const response = await fetch("/api/attendance/employee");
-        if (!response.ok) throw new Error("Unable to refresh attendance after the daily cutoff");
+        if (!response.ok) throw new Error("Unable to refresh today's attendance status");
         const result = await response.json();
         setAttendanceHistory(Array.isArray(result.attendanceHistory) ? result.attendanceHistory : []);
         setAttendanceHistoryAvailable(result.attendanceHistoryAvailable !== false);
+        setCanCheckIn(result.canCheckIn !== false);
         setCanCheckOut(result.canCheckOut === true);
-        refreshedDate = date;
+        displayedDate = date;
+        if (cutoffReached) refreshedAfterCutoffDate = date;
       } finally {
         refreshing = false;
       }
@@ -113,6 +121,7 @@ export default function EmployeeAttendancePage() {
         const profile = await profileResponse.json();
         setAttendanceHistory(Array.isArray(profile.attendanceHistory) ? profile.attendanceHistory : []);
         setAttendanceHistoryAvailable(profile.attendanceHistoryAvailable !== false);
+        setCanCheckIn(profile.canCheckIn !== false);
         setCanCheckOut(profile.canCheckOut === true);
         setCutoffReached(isAttendanceCutoffReached());
       } catch {
@@ -267,6 +276,7 @@ export default function EmployeeAttendancePage() {
         };
         setAttendanceHistory((current) => [record, ...current.filter((item) => item.date !== record.date)]);
       }
+      if (eventType === "check_in") setCanCheckIn(false);
       setCanCheckOut(eventType === "check_in");
       setWhatsappLink(typeof result.whatsappLink === "string" ? result.whatsappLink : "");
       const whatsappMessage =
@@ -297,6 +307,7 @@ export default function EmployeeAttendancePage() {
     await fetch("/api/auth/employee/logout", { method: "POST" });
     setAuthenticated(false);
     setEmployeeName("");
+    setCanCheckIn(true);
     setCanCheckOut(false);
     setEmployeeMessage("Signed out. Sign in again when you are ready.");
   };
@@ -342,9 +353,10 @@ export default function EmployeeAttendancePage() {
           {attendanceMessage && <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">{attendanceMessage}</div>}
           {whatsappLink && <a href={whatsappLink} target="_blank" rel="noopener noreferrer" className="mt-3 flex min-h-11 items-center justify-center rounded-lg border border-emerald-600 px-4 py-3 text-sm font-semibold text-emerald-700">Open WhatsApp confirmation</a>}
           <div className="mt-4 grid grid-cols-2 gap-3">
-            {!cutoffReached && <button onClick={() => submitAttendance("check_in")} disabled={!authenticated || !selfie || selfieDescriptor.length !== 128 || submitting} className="rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50">{submitting ? "Submitting..." : "Check in"}</button>}
+            {!cutoffReached && canCheckIn && <button onClick={() => submitAttendance("check_in")} disabled={!authenticated || !selfie || selfieDescriptor.length !== 128 || submitting} className="rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50">{submitting ? "Submitting..." : "Check in"}</button>}
             {!cutoffReached && canCheckOut && <button onClick={() => submitAttendance("check_out")} disabled={!authenticated || !selfie || selfieDescriptor.length !== 128 || submitting} className="rounded-lg border border-blue-600 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50">Check out</button>}
           </div>
+          {!cutoffReached && !canCheckIn && !canCheckOut && <p className="mt-3 text-center text-sm text-slate-500">Today&apos;s attendance check-in is complete.</p>}
           {cutoffReached && <p className="mt-3 text-center text-sm text-slate-500">Attendance closes at 11:59 AM IST. Contact an administrator for corrections.</p>}
         </section>
         {authenticated && <section className="mt-4 rounded-xl border bg-white p-5 shadow-sm">
