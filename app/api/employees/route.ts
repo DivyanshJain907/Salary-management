@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server";
 import { Types } from "mongoose";
+import { requireAdminSession } from "@/lib/attendance";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Advance } from "@/models/Advance";
 import { Attendance } from "@/models/Attendance";
+import { AttendanceEvent } from "@/models/AttendanceEvent";
+import { AttendanceVerification } from "@/models/AttendanceVerification";
 import { AuditLog } from "@/models/AuditLog";
 import { Employee } from "@/models/Employee";
+import { FaceEnrollment } from "@/models/FaceEnrollment";
 import { Payment } from "@/models/Payment";
 
 export const runtime = "nodejs";
@@ -54,6 +58,9 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const denied = await requireAdminSession();
+  if (denied) return denied;
+
   try {
     const id = new URL(request.url).searchParams.get("id");
     if (!id || !Types.ObjectId.isValid(id)) {
@@ -66,15 +73,39 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ error: "Employee not found" }, { status: 404 });
     }
 
-    await Promise.all([
-      Employee.deleteOne({ _id: id }),
+    const escapedName = employee.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const duplicateName = await Employee.findOne({
+      _id: { $ne: id },
+      name: { $regex: `^${escapedName}$`, $options: "i" },
+    }).select("_id").lean();
+    if (duplicateName) {
+      return NextResponse.json({ error: "Another employee has the same name; resolve the duplicate before deleting so their records are not removed." }, { status: 409 });
+    }
+
+    const [attendance, advances, payments, enrollments, attendanceEvents, verifications, auditLogs] = await Promise.all([
       Attendance.deleteMany({ employeeName: employee.name }),
       Advance.deleteMany({ employeeName: employee.name }),
       Payment.deleteMany({ employeeName: employee.name }),
-      AuditLog.deleteMany({ entity: "Employee", details: { $regex: employee.name, $options: "i" } }),
+      FaceEnrollment.deleteMany({ employeeId: id }),
+      AttendanceEvent.deleteMany({ employeeId: id }),
+      AttendanceVerification.deleteMany({ employeeId: id }),
+      AuditLog.deleteMany({ entity: "Employee", details: { $regex: escapedName, $options: "i" } }),
     ]);
+    const employeeResult = await Employee.deleteOne({ _id: id });
+    if (employeeResult.deletedCount === 0) return NextResponse.json({ error: "Employee not found" }, { status: 404 });
 
-    return NextResponse.json({ deleted: true });
+    return NextResponse.json({
+      deleted: true,
+      deletedRecords: {
+        attendance: attendance.deletedCount,
+        advances: advances.deletedCount,
+        payments: payments.deletedCount,
+        enrollments: enrollments.deletedCount,
+        attendanceEvents: attendanceEvents.deletedCount,
+        verifications: verifications.deletedCount,
+        auditLogs: auditLogs.deletedCount,
+      },
+    });
   } catch (error) {
     console.error("Failed to delete employee", error);
     return NextResponse.json({ error: "Unable to delete employee" }, { status: 500 });

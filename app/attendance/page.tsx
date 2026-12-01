@@ -82,6 +82,7 @@ export default function AttendancePage() {
   const [enrollmentDescriptor, setEnrollmentDescriptor] = useState<number[]>([]);
   const [processingEnrollmentImage, setProcessingEnrollmentImage] = useState(false);
   const [savingEnrollment, setSavingEnrollment] = useState(false);
+  const [deletingEnrollmentEmployeeId, setDeletingEnrollmentEmployeeId] = useState("");
   const [locationLoading, setLocationLoading] = useState(false);
 
   const refresh = async () => {
@@ -255,6 +256,31 @@ export default function AttendancePage() {
     }
   };
 
+  const deleteEnrollment = async (item: Enrollment) => {
+    const employeeName = employees.find((employee) => employee._id === item.employeeId)?.name || item.employeeId;
+    const confirmed = window.confirm(
+      `Delete the enrollment for ${employeeName}? This permanently removes the stored reference photo and face data. If active, face attendance checks will stop until a new photo is approved.`,
+    );
+    if (!confirmed) return;
+
+    setDeletingEnrollmentEmployeeId(item.employeeId);
+    setMessage("");
+    setError("");
+    try {
+      const response = await fetch(`/api/attendance/enrollment?employeeId=${encodeURIComponent(item.employeeId)}`, {
+        method: "DELETE",
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Unable to delete enrollment");
+      setEnrollments((current) => current.filter((enrollment) => enrollment.employeeId !== item.employeeId));
+      setMessage(`Enrollment deleted for ${employeeName}.`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to delete enrollment");
+    } finally {
+      setDeletingEnrollmentEmployeeId("");
+    }
+  };
+
   const saveBranch = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSaving(true);
@@ -379,7 +405,7 @@ export default function AttendancePage() {
 
           <section className="rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6">
             <div className="mb-5 flex items-start gap-3 border-b border-neutral-200 pb-4"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-neutral-800"><CheckCircle2 size={19} /></div><div><h2 className="text-base font-semibold text-neutral-900">Enrollment approvals</h2><p className="mt-1 text-xs leading-5 text-neutral-500">Reference photos require authorized approval before use.</p></div></div>
-            {enrollments.length === 0 ? <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 px-5 py-10 text-center"><div className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-500"><Upload size={19} /></div><p className="mt-4 text-sm font-semibold text-neutral-800">Nothing to approve</p><p className="mt-1 text-xs text-neutral-500">Submitted reference photos will appear here.</p></div> : <div className="space-y-2.5">{enrollments.map((item) => <div key={item._id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-white p-3.5"><div className="min-w-0"><p className="truncate text-sm font-semibold text-neutral-800">{employees.find((employee) => employee._id === item.employeeId)?.name || item.employeeId}</p><p className="mt-1 text-xs capitalize text-neutral-500">{item.status.replace("_", " ")}</p></div>{item.status === "pending_approval" ? <div className="flex shrink-0 gap-2"><button onClick={() => approveEnrollment(item.employeeId, true)} className="rounded-md bg-neutral-900 px-3 py-2 text-xs font-semibold text-white transition hover:bg-neutral-700">Approve</button><button onClick={() => approveEnrollment(item.employeeId, false)} className="rounded-md border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-100">Reject</button></div> : <span className="rounded-md bg-neutral-100 px-2.5 py-1 text-xs font-medium text-neutral-600">{item.approvedAt ? "Approved" : "Inactive"}</span>}</div>)}</div>}
+            {enrollments.length === 0 ? <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 px-5 py-10 text-center"><div className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-500"><Upload size={19} /></div><p className="mt-4 text-sm font-semibold text-neutral-800">Nothing to approve</p><p className="mt-1 text-xs text-neutral-500">Submitted reference photos will appear here.</p></div> : <div className="space-y-2.5">{enrollments.map((item) => <div key={item._id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-white p-3.5"><div className="min-w-0"><p className="truncate text-sm font-semibold text-neutral-800">{employees.find((employee) => employee._id === item.employeeId)?.name || item.employeeId}</p><p className="mt-1 text-xs capitalize text-neutral-500">{item.status.replace("_", " ")}</p></div><div className="flex shrink-0 flex-wrap items-center gap-2">{item.status === "pending_approval" ? <><button type="button" onClick={() => approveEnrollment(item.employeeId, true)} className="rounded-md bg-neutral-900 px-3 py-2 text-xs font-semibold text-white transition hover:bg-neutral-700">Approve</button><button type="button" onClick={() => approveEnrollment(item.employeeId, false)} className="rounded-md border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-100">Reject</button></> : <span className="rounded-md bg-neutral-100 px-2.5 py-1 text-xs font-medium text-neutral-600">{item.approvedAt ? "Approved" : "Inactive"}</span>}<button type="button" disabled={deletingEnrollmentEmployeeId === item.employeeId} onClick={() => void deleteEnrollment(item)} className="rounded-md border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50">{deletingEnrollmentEmployeeId === item.employeeId ? "Deleting..." : "Delete"}</button></div></div>)}</div>}
           </section>
         </div>
 

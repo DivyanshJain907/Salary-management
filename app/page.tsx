@@ -31,6 +31,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Legend,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -56,12 +57,36 @@ type Employee = {
   initials: string;
   color: string;
 };
+type SalaryBalance = { employeeName: string; remainingSalary: number };
+type ReportPeriodData = {
+  payments: Array<{ employeeName: string; amount: number; date: string; method: string; status: string }>;
+  advances: Array<{ employeeName: string; amount: number; date: string; purpose: string; method: string; status: string }>;
+  attendance: Array<{ employeeName: string; date: string; status: string }>;
+  expenses: Array<{ category: string; amount: number; date: string; description: string; status: string }>;
+  ledger: Array<{
+    employeeName: string;
+    salary: number;
+    presentDays: number;
+    leaveDays: number;
+    unpaidLeaveDays: number;
+    leaveDeduction: number;
+    netSalary: number;
+    totalAdvances: number;
+    totalPayments: number;
+    remainingSalary: number;
+  }>;
+};
 const getAttendanceDate = (date: Date) => {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
   const part = (type: string) => parts.find((item) => item.type === type)?.value || "";
   return `${part("year")}-${part("month")}-${part("day")}`;
 };
 const getAttendanceMonth = (date: Date) => getAttendanceDate(date).slice(0, 7);
+const getPreviousPayrollMonth = (month: string) => {
+  const [year, monthNumber] = month.split("-").map(Number);
+  const previousMonth = new Date(Date.UTC(year, monthNumber - 2, 1));
+  return `${previousMonth.getUTCFullYear()}-${String(previousMonth.getUTCMonth() + 1).padStart(2, "0")}`;
+};
 const getAttendanceWeekday = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
 const navGroups = [
   { label: "MAIN", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
@@ -126,6 +151,12 @@ export default function Home() {
   const [dashboardErrorMonth, setDashboardErrorMonth] = useState("");
   const [dashboardRefreshVersion, setDashboardRefreshVersion] = useState(0);
   const dashboardLoading = selectedDashboardMonth !== loadedDashboardMonth && selectedDashboardMonth !== dashboardErrorMonth;
+  const [selectedReportMonth, setSelectedReportMonth] = useState(() => getAttendanceMonth(new Date()));
+  const [reportPeriod, setReportPeriod] = useState<ReportPeriodData | null>(null);
+  const [previousReportPeriod, setPreviousReportPeriod] = useState<ReportPeriodData | null>(null);
+  const [reportRefreshVersion, setReportRefreshVersion] = useState(0);
+  const [loadedReportKey, setLoadedReportKey] = useState("");
+  const [reportErrorKey, setReportErrorKey] = useState("");
   const [query, setQuery] = useState("");
   const [showPayroll, setShowPayroll] = useState(false);
   const [payrollPaymentMethod, setPayrollPaymentMethod] = useState("Bank transfer");
@@ -150,10 +181,18 @@ export default function Home() {
   const [showAdvanceForm, setShowAdvanceForm] = useState(false);
   const [advanceForm, setAdvanceForm] = useState({ employeeName: "", amount: "", date: new Date().toISOString().slice(0, 10), purpose: "", method: "Cash" });
   const [advanceRecords, setAdvanceRecords] = useState<Array<{ _id: string; employeeName: string; amount: number; date: string; purpose: string; method: string; status: string }>>([]);
+  const [selectedAdvanceEmployee, setSelectedAdvanceEmployee] = useState("");
   const [savingAdvance, setSavingAdvance] = useState(false);
   const [showPaymentForm, setShowPaymentForm] = useState(false);
   const [paymentForm, setPaymentForm] = useState({ employeeName: "", amount: "", date: new Date().toISOString().slice(0, 10), method: "Bank transfer", reference: "" });
   const [paymentRecords, setPaymentRecords] = useState<Array<{ _id: string; employeeName: string; amount: number; date: string; method: string; reference?: string; status: string }>>([]);
+  const [selectedPaymentEmployee, setSelectedPaymentEmployee] = useState("");
+  const [selectedPaymentMonth, setSelectedPaymentMonth] = useState(() => getAttendanceMonth(new Date()));
+  const [currentPaymentBalances, setCurrentPaymentBalances] = useState<SalaryBalance[]>([]);
+  const [previousPaymentBalances, setPreviousPaymentBalances] = useState<SalaryBalance[]>([]);
+  const [loadedPaymentBalanceMonth, setLoadedPaymentBalanceMonth] = useState("");
+  const [loadedPaymentBalanceVersion, setLoadedPaymentBalanceVersion] = useState(-1);
+  const [paymentBalanceErrorKey, setPaymentBalanceErrorKey] = useState("");
   const [savingPayment, setSavingPayment] = useState(false);
   const [ledgerRecords, setLedgerRecords] = useState<Array<{ employeeName: string; salary: number; leaveAllowance: number; attendanceMonth: string; presentDays: number; totalAttendanceDays: number; leaveDays: number; unpaidLeaveDays: number; leaveDeduction: number; netSalary: number; totalAdvances: number; totalPayments: number; remainingSalary: number; transactions: Array<{ type: string; amount: number; date: string; description: string; status: string }> }>>([]);
   const [selectedLedgerEmployee, setSelectedLedgerEmployee] = useState("");
@@ -161,6 +200,10 @@ export default function Home() {
   const [loadedLedgerMonth, setLoadedLedgerMonth] = useState("");
   const [ledgerErrorMonth, setLedgerErrorMonth] = useState("");
   const loadingLedger = selectedLedgerMonth !== loadedLedgerMonth && selectedLedgerMonth !== ledgerErrorMonth;
+  const paymentBalanceKey = `${selectedPaymentMonth}:${dashboardRefreshVersion}`;
+  const paymentBalanceLoading = paymentBalanceErrorKey !== paymentBalanceKey
+    && (selectedPaymentMonth !== loadedPaymentBalanceMonth || dashboardRefreshVersion !== loadedPaymentBalanceVersion);
+  const paymentBalanceError = paymentBalanceErrorKey === paymentBalanceKey;
   const [showExpenseForm, setShowExpenseForm] = useState(false);
   const [editingExpense, setEditingExpense] = useState<{ _id: string; category: string; amount: number; date: string; description: string; status: string } | null>(null);
   const [expenseForm, setExpenseForm] = useState({ category: "Travel", amount: "", date: new Date().toISOString().slice(0, 10), description: "", status: "Pending" });
@@ -171,6 +214,11 @@ export default function Home() {
   const [savingSettings, setSavingSettings] = useState(false);
   const totalAmount = (records: Array<{ amount: number }>) => records.reduce((sum, record) => sum + record.amount, 0);
   const payrollMonth = new Date().toISOString().slice(0, 7);
+  const previousPaymentMonth = getPreviousPayrollMonth(selectedPaymentMonth);
+  const previousReportMonth = getPreviousPayrollMonth(selectedReportMonth);
+  const reportKey = `${selectedReportMonth}:${reportRefreshVersion}:${dashboardRefreshVersion}`;
+  const reportLoading = loadedReportKey !== reportKey && reportErrorKey !== reportKey;
+  const reportError = reportErrorKey === reportKey;
   const allEmployees = useMemo(() => storedEmployees.map((employee) => {
     const paid = paymentRecords.filter((payment) => payment.employeeName === employee.name).reduce((total, payment) => total + payment.amount, 0);
     const advances = advanceRecords.filter((advance) => advance.employeeName === employee.name).reduce((total, advance) => total + advance.amount, 0);
@@ -191,6 +239,43 @@ export default function Home() {
     };
   }), [advanceRecords, attendanceRecords, payrollMonth, paymentRecords, storedEmployees]);
   const filteredEmployees = useMemo(() => allEmployees.filter((employee) => employee.name.toLowerCase().includes(query.toLowerCase()) || employee.role.toLowerCase().includes(query.toLowerCase())), [allEmployees, query]);
+  const filteredAdvanceRecords = useMemo(
+    () => selectedAdvanceEmployee ? advanceRecords.filter((record) => record.employeeName === selectedAdvanceEmployee) : advanceRecords,
+    [advanceRecords, selectedAdvanceEmployee],
+  );
+  const filteredPaymentRecords = useMemo(
+    () => selectedPaymentEmployee ? paymentRecords.filter((record) => record.employeeName === selectedPaymentEmployee) : paymentRecords,
+    [paymentRecords, selectedPaymentEmployee],
+  );
+  const paymentBalanceSummary = useMemo(() => {
+    const filterForEmployee = (record: SalaryBalance) => !selectedPaymentEmployee || record.employeeName === selectedPaymentEmployee;
+    const currentDue = currentPaymentBalances.filter(filterForEmployee).reduce((total, record) => total + record.remainingSalary, 0);
+    const previousDue = previousPaymentBalances
+      .filter(filterForEmployee)
+      .filter((record) => {
+        const employee = storedEmployees.find((item) => item.name === record.employeeName);
+        return !employee?.joiningDate || employee.joiningDate.slice(0, 7) <= previousPaymentMonth;
+      })
+      .reduce((total, record) => total + record.remainingSalary, 0);
+    return { currentDue, previousDue, totalDue: currentDue + previousDue };
+  }, [currentPaymentBalances, previousPaymentBalances, previousPaymentMonth, selectedPaymentEmployee, storedEmployees]);
+  const reportTotals = useMemo(() => {
+    if (!reportPeriod || !previousReportPeriod) return null;
+    const aggregate = (period: ReportPeriodData) => ({
+      netPayroll: period.ledger.reduce((total, record) => total + record.netSalary, 0),
+      salaryPaid: period.payments.reduce((total, record) => total + record.amount, 0),
+      salaryDue: period.ledger.reduce((total, record) => total + record.remainingSalary, 0),
+      advances: period.advances.reduce((total, record) => total + record.amount, 0),
+      expenses: period.expenses.reduce((total, record) => total + record.amount, 0),
+      presentDays: period.attendance.filter((record) => record.status === "Present").length,
+      absentAndLeaveDays: period.attendance.filter((record) => ["Absent", "Leave"].includes(record.status)).length,
+    });
+    return { current: aggregate(reportPeriod), previous: aggregate(previousReportPeriod) };
+  }, [previousReportPeriod, reportPeriod]);
+  const reportTrendData = useMemo(() => reportTotals ? [
+    { month: previousReportMonth, ...reportTotals.previous },
+    { month: selectedReportMonth, ...reportTotals.current },
+  ] : [], [previousReportMonth, reportTotals, selectedReportMonth]);
   const dashboardEmployees = useMemo(() => storedEmployees.map((employee) => {
     const paid = dashboardPayments.filter((payment) => payment.employeeName === employee.name).reduce((total, payment) => total + payment.amount, 0);
     const advances = dashboardAdvances.filter((advance) => advance.employeeName === employee.name).reduce((total, advance) => total + advance.amount, 0);
@@ -375,6 +460,45 @@ export default function Home() {
     return () => { isCurrent = false; };
   }, [active, authenticated, dashboardRefreshVersion, selectedDashboardMonth]);
   useEffect(() => {
+      if (!authenticated || active !== "Reports & analytics") return;
+      let isCurrent = true;
+      const loadReportPeriod = async (month: string): Promise<ReportPeriodData> => {
+        const query = `?month=${encodeURIComponent(month)}`;
+        const [paymentsResponse, advancesResponse, attendanceResponse, expensesResponse, ledgerResponse] = await Promise.all([
+          fetch(`/api/payments${query}`),
+          fetch(`/api/advances${query}`),
+          fetch(`/api/attendance${query}`),
+          fetch(`/api/expenses${query}`),
+          fetch(`/api/ledger${query}`),
+        ]);
+        if (!paymentsResponse.ok || !advancesResponse.ok || !attendanceResponse.ok || !expensesResponse.ok || !ledgerResponse.ok) {
+          throw new Error(`Unable to load report data for ${month}`);
+        }
+        const [payments, advances, attendance, expenses, ledger] = await Promise.all([
+          paymentsResponse.json() as Promise<ReportPeriodData["payments"]>,
+          advancesResponse.json() as Promise<ReportPeriodData["advances"]>,
+          attendanceResponse.json() as Promise<ReportPeriodData["attendance"]>,
+          expensesResponse.json() as Promise<ReportPeriodData["expenses"]>,
+          ledgerResponse.json() as Promise<ReportPeriodData["ledger"]>,
+        ]);
+        return { payments, advances, attendance, expenses, ledger };
+      };
+      Promise.all([loadReportPeriod(selectedReportMonth), loadReportPeriod(previousReportMonth)])
+        .then(([current, previous]) => {
+          if (!isCurrent) return;
+          setReportPeriod(current);
+          setPreviousReportPeriod(previous);
+          setLoadedReportKey(`${selectedReportMonth}:${reportRefreshVersion}:${dashboardRefreshVersion}`);
+          setReportErrorKey("");
+        })
+        .catch(() => {
+          if (!isCurrent) return;
+          setReportErrorKey(`${selectedReportMonth}:${reportRefreshVersion}:${dashboardRefreshVersion}`);
+          showToast("Unable to load reports for the selected month");
+        });
+      return () => { isCurrent = false; };
+  }, [active, authenticated, dashboardRefreshVersion, previousReportMonth, reportRefreshVersion, selectedReportMonth]);
+  useEffect(() => {
     if (!authenticated || active !== "Attendance & leave") return;
     let isCurrent = true;
     Promise.all([fetch("/api/attendance"), fetch("/api/attendance/branches")])
@@ -414,6 +538,36 @@ export default function Home() {
       });
     return () => { isCurrent = false; };
   }, [active, authenticated, selectedLedgerMonth]);
+  useEffect(() => {
+      if (!authenticated || active !== "Payments") return;
+      let isCurrent = true;
+      const previousMonth = getPreviousPayrollMonth(selectedPaymentMonth);
+      Promise.all([
+        fetch(`/api/ledger?month=${encodeURIComponent(selectedPaymentMonth)}`),
+        fetch(`/api/ledger?month=${encodeURIComponent(previousMonth)}`),
+      ])
+        .then(async ([currentResponse, previousResponse]) => {
+          if (!currentResponse.ok || !previousResponse.ok) throw new Error("Unable to load salary balances");
+          const [currentRecords, previousRecords]: [SalaryBalance[], SalaryBalance[]] = await Promise.all([
+            currentResponse.json(),
+            previousResponse.json(),
+          ]);
+          if (isCurrent) {
+            setCurrentPaymentBalances(currentRecords);
+            setPreviousPaymentBalances(previousRecords);
+            setLoadedPaymentBalanceMonth(selectedPaymentMonth);
+            setLoadedPaymentBalanceVersion(dashboardRefreshVersion);
+            setPaymentBalanceErrorKey("");
+          }
+        })
+        .catch(() => {
+          if (isCurrent) {
+            setPaymentBalanceErrorKey(`${selectedPaymentMonth}:${dashboardRefreshVersion}`);
+            showToast("Unable to load salary balances for the selected month");
+          }
+        })
+      return () => { isCurrent = false; };
+  }, [active, authenticated, dashboardRefreshVersion, selectedPaymentMonth]);
   const exportEmployees = () => {
     const csv = ["Month,Employee,Role,Net salary,Status", ...dashboardEmployees.map((employee) => `"${selectedDashboardMonth}","${employee.name}","${employee.role}","${employee.adjustedSalary}","${employee.status}"`)].join("\n");
     const link = document.createElement("a");
@@ -463,7 +617,7 @@ export default function Home() {
     setShowEmployeeForm(true);
   };
   const deleteEmployee = async (employee: Employee) => {
-    if (!employee._id || !window.confirm(`Remove ${employee.name}? Their attendance, advances, payments, and ledger records will also be deleted.`)) return;
+    if (!employee._id || !window.confirm(`Permanently remove ${employee.name}, including their login, attendance, advances, payments, face enrollment, verification events, and employee-specific audit logs? This cannot be undone. Shared payroll-run summaries will remain.`)) return;
     try {
       const response = await fetch(`/api/employees?id=${encodeURIComponent(employee._id)}`, { method: "DELETE" });
       const result = await response.json();
@@ -472,9 +626,10 @@ export default function Home() {
       setAttendanceRecords((current) => current.filter((item) => item.employeeName !== employee.name));
       setAdvanceRecords((current) => current.filter((item) => item.employeeName !== employee.name));
       setPaymentRecords((current) => current.filter((item) => item.employeeName !== employee.name));
+      setAuditLogs((current) => current.filter((log) => !(log.entity === "Employee" && log.details.toLowerCase().includes(employee.name.toLowerCase()))));
       setSelectedEmployee(null);
       await refreshLedger();
-      showToast("Employee removed");
+      showToast("Employee and associated records removed");
     } catch (error) {
       showToast(error instanceof Error ? error.message : "Unable to remove employee");
     }
@@ -626,21 +781,51 @@ export default function Home() {
     }
   };
   const generateReport = () => {
-    const rows = [
-      ["Metric", "Value"],
-      ["Employees", allEmployees.length.toString()],
-      ["Attendance records", attendanceRecords.length.toString()],
-      ["Advances total", totalAmount(advanceRecords).toString()],
-      ["Payments total", totalAmount(paymentRecords).toString()],
-      ["Expenses total", totalAmount(expenseRecords).toString()],
+    if (!reportPeriod || !previousReportPeriod || !reportTotals) {
+      showToast("Report data is still loading");
+      return;
+    }
+    const rows: Array<Array<string | number>> = [
+      ["Type", "Month", "Employee", "Details", "Amount", "Date", "Status"],
+      ["Summary", selectedReportMonth, "", "Active employees", storedEmployees.length, "", ""],
+      ["Summary", selectedReportMonth, "", "Net payroll", reportTotals.current.netPayroll, "", ""],
+      ["Summary", selectedReportMonth, "", "Salary payments", reportTotals.current.salaryPaid, "", ""],
+      ["Summary", selectedReportMonth, "", "Salary still due", reportTotals.current.salaryDue, "", ""],
+      ["Summary", selectedReportMonth, "", "Advances", reportTotals.current.advances, "", ""],
+      ["Summary", selectedReportMonth, "", "Staff expenses", reportTotals.current.expenses, "", ""],
+      ["Summary", selectedReportMonth, "", "Present attendance days", reportTotals.current.presentDays, "", ""],
+      ["Summary", selectedReportMonth, "", "Absent and leave days", reportTotals.current.absentAndLeaveDays, "", ""],
+      ["Previous month summary", previousReportMonth, "", "Net payroll", reportTotals.previous.netPayroll, "", ""],
+      ["Previous month summary", previousReportMonth, "", "Salary payments", reportTotals.previous.salaryPaid, "", ""],
+      ["Previous month summary", previousReportMonth, "", "Salary still due", reportTotals.previous.salaryDue, "", ""],
+      ["Previous month summary", previousReportMonth, "", "Advances", reportTotals.previous.advances, "", ""],
+      ["Previous month summary", previousReportMonth, "", "Staff expenses", reportTotals.previous.expenses, "", ""],
+      ...reportPeriod.ledger.flatMap((record) => [
+        ["Payroll", selectedReportMonth, record.employeeName, "Base salary", record.salary, "", ""],
+        ["Payroll", selectedReportMonth, record.employeeName, "Leave deduction", record.leaveDeduction, "", ""],
+        ["Payroll", selectedReportMonth, record.employeeName, "Net salary", record.netSalary, "", ""],
+        ["Payroll", selectedReportMonth, record.employeeName, "Salary paid", record.totalPayments, "", ""],
+        ["Payroll", selectedReportMonth, record.employeeName, "Advances", record.totalAdvances, "", ""],
+        ["Payroll", selectedReportMonth, record.employeeName, "Salary remaining", record.remainingSalary, "", ""],
+      ]),
+      ...reportPeriod.payments.map((record) => ["Payment", selectedReportMonth, record.employeeName, record.method, record.amount, record.date, record.status]),
+      ...reportPeriod.advances.map((record) => ["Advance", selectedReportMonth, record.employeeName, `${record.purpose} (${record.method})`, record.amount, record.date, record.status]),
+      ...reportPeriod.attendance.map((record) => ["Attendance", selectedReportMonth, record.employeeName, record.status, "", record.date, record.status]),
+      ...reportPeriod.expenses.map((record) => ["Expense", selectedReportMonth, "", `${record.category}: ${record.description}`, record.amount, record.date, record.status]),
     ];
-    const csv = rows.map((row) => row.map((value) => `"${value.replaceAll('"', '""')}"`).join(",")).join("\n");
+    const csvCell = (value: string | number) => {
+      const text = String(value);
+      const safeText = /^[\t\r ]*[=+\-@]/.test(text) ? `'${text}` : text;
+      return `"${safeText.replaceAll('"', '""')}"`;
+    };
+    const csv = rows.map((row) => row.map(csvCell).join(",")).join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
-    link.download = `payroll-report-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.href = url;
+    link.download = `payroll-report-${selectedReportMonth}.csv`;
     link.click();
-    URL.revokeObjectURL(link.href);
-    showToast("Report downloaded");
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    showToast(`Report for ${selectedReportMonth} downloaded`);
   };
   const saveSettings = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -820,8 +1005,153 @@ export default function Home() {
           <div className="border-t p-4"><button onClick={() => setActive("Dashboard")} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Back to dashboard</button></div>
         </div></section>}
         {active === "Salary management" && <section className="mx-auto max-w-[1500px] p-4 sm:p-8"><div className="rounded-xl border bg-white p-6 shadow-sm shadow-slate-100 sm:p-8"><div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-blue-600"><ReceiptIndianRupee size={22} /></div><h2 className="mt-5 text-2xl font-semibold">Salary management</h2><p className="mt-2 max-w-xl text-sm text-slate-500">Prepare monthly salaries and review payroll records.</p><div className="mt-8 flex flex-wrap gap-3"><button onClick={() => setShowPayroll(true)} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">Create salary run</button><button onClick={() => setActive("Dashboard")} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Back to dashboard</button></div></div></section>}
-        {active === "Advances" && <section className="mx-auto max-w-[1500px] p-4 sm:p-8"><div className="rounded-xl border bg-white shadow-sm shadow-slate-100"><div className="flex flex-col justify-between gap-4 border-b p-6 sm:flex-row sm:items-center"><div><h2 className="text-2xl font-semibold">Advances</h2><p className="mt-1 text-sm text-slate-500">Manage employee advances and repayment schedules.</p></div><button onClick={() => setShowAdvanceForm(true)} className="flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"><Plus size={16} /> Add advance</button></div><div className="overflow-x-auto"><table className="w-full min-w-[800px] text-left text-sm"><thead className="bg-slate-50 text-xs font-medium text-slate-500"><tr><th className="px-6 py-3">Employee</th><th className="px-6 py-3">Amount</th><th className="px-6 py-3">Date</th><th className="px-6 py-3">Purpose</th><th className="px-6 py-3">Payment method</th><th className="px-6 py-3">Status</th></tr></thead><tbody className="divide-y">{advanceRecords.map((record) => <tr key={record._id}><td className="px-6 py-4 font-medium">{record.employeeName}</td><td className="px-6 py-4">₹{record.amount.toLocaleString("en-IN")}</td><td className="px-6 py-4 text-slate-500">{record.date}</td><td className="px-6 py-4 text-slate-500">{record.purpose}</td><td className="px-6 py-4 text-slate-500">{record.method || "Cash"}</td><td className="px-6 py-4">{record.status}</td></tr>)}</tbody></table>{advanceRecords.length === 0 && <p className="p-8 text-center text-sm text-slate-500">No advances recorded yet.</p>}</div><div className="border-t p-4"><button onClick={() => setActive("Dashboard")} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Back to dashboard</button></div></div></section>}
-        {active === "Payments" && <section className="mx-auto max-w-[1500px] p-4 sm:p-8"><div className="rounded-xl border bg-white shadow-sm shadow-slate-100"><div className="flex flex-col justify-between gap-4 border-b p-6 sm:flex-row sm:items-center"><div><h2 className="text-2xl font-semibold">Payments</h2><p className="mt-1 text-sm text-slate-500">Review salary payments and disbursement history.</p></div><button onClick={() => setShowPaymentForm(true)} className="flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"><Plus size={16} /> Record payment</button></div><div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm"><thead className="bg-slate-50 text-xs font-medium text-slate-500"><tr><th className="px-6 py-3">Employee</th><th className="px-6 py-3">Amount</th><th className="px-6 py-3">Date</th><th className="px-6 py-3">Method</th><th className="px-6 py-3">Status</th></tr></thead><tbody className="divide-y">{paymentRecords.map((record) => <tr key={record._id}><td className="px-6 py-4 font-medium">{record.employeeName}</td><td className="px-6 py-4">₹{record.amount.toLocaleString("en-IN")}</td><td className="px-6 py-4 text-slate-500">{record.date}</td><td className="px-6 py-4 text-slate-500">{record.method}</td><td className="px-6 py-4">{record.status}</td></tr>)}</tbody></table>{paymentRecords.length === 0 && <p className="p-8 text-center text-sm text-slate-500">No payments recorded yet.</p>}</div><div className="border-t p-4"><button onClick={() => setActive("Dashboard")} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Back to dashboard</button></div></div></section>}
+        {active === "Advances" && (
+          <section className="mx-auto max-w-[1500px] p-4 sm:p-8">
+            <div className="rounded-xl border bg-white shadow-sm shadow-slate-100">
+              <div className="flex flex-col justify-between gap-4 border-b p-6 sm:flex-row sm:items-center">
+                <div>
+                  <h2 className="text-2xl font-semibold">Advances</h2>
+                  <p className="mt-1 text-sm text-slate-500">Manage employee advances and repayment schedules.</p>
+                </div>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                  <label className="block text-sm font-medium text-slate-700">
+                    Filter by employee
+                    <select
+                      aria-label="Filter advances by employee"
+                      value={selectedAdvanceEmployee}
+                      onChange={(event) => setSelectedAdvanceEmployee(event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:min-w-52"
+                    >
+                      <option value="">All employees</option>
+                      {allEmployees.map((employee) => <option key={employee.name} value={employee.name}>{employee.name}</option>)}
+                    </select>
+                  </label>
+                  <button onClick={() => setShowAdvanceForm(true)} className="flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"><Plus size={16} /> Add advance</button>
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[800px] text-left text-sm">
+                  <thead className="bg-slate-50 text-xs font-medium text-slate-500">
+                    <tr><th className="px-6 py-3">Employee</th><th className="px-6 py-3">Amount</th><th className="px-6 py-3">Date</th><th className="px-6 py-3">Purpose</th><th className="px-6 py-3">Payment method</th><th className="px-6 py-3">Status</th></tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {filteredAdvanceRecords.map((record) => (
+                      <tr key={record._id}>
+                        <td className="px-6 py-4 font-medium">{record.employeeName}</td>
+                        <td className="px-6 py-4">₹{record.amount.toLocaleString("en-IN")}</td>
+                        <td className="px-6 py-4 text-slate-500">{record.date}</td>
+                        <td className="px-6 py-4 text-slate-500">{record.purpose}</td>
+                        <td className="px-6 py-4 text-slate-500">{record.method || "Cash"}</td>
+                        <td className="px-6 py-4">{record.status}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {filteredAdvanceRecords.length === 0 && (
+                  <p className="p-8 text-center text-sm text-slate-500">
+                    {selectedAdvanceEmployee ? `No advances recorded for ${selectedAdvanceEmployee}.` : "No advances recorded yet."}
+                  </p>
+                )}
+              </div>
+              <div className="border-t p-4"><button onClick={() => setActive("Dashboard")} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Back to dashboard</button></div>
+            </div>
+          </section>
+        )}
+        {active === "Payments" && (
+          <section className="mx-auto max-w-[1500px] p-4 sm:p-8">
+            <div className="rounded-xl border bg-white shadow-sm shadow-slate-100">
+              <div className="flex flex-col justify-between gap-4 border-b p-6 sm:flex-row sm:items-center">
+                <div>
+                  <h2 className="text-2xl font-semibold">Payments</h2>
+                  <p className="mt-1 text-sm text-slate-500">Review salary payments and disbursement history.</p>
+                </div>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                  <label className="block text-sm font-medium text-slate-700">
+                    Balance month
+                    <input
+                      aria-label="Select payment balance month"
+                      type="month"
+                      value={selectedPaymentMonth}
+                      onChange={(event) => {
+                        if (event.target.value) setSelectedPaymentMonth(event.target.value);
+                      }}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                    />
+                  </label>
+                  <label className="block text-sm font-medium text-slate-700">
+                    Filter by employee
+                    <select
+                      aria-label="Filter payments by employee"
+                      value={selectedPaymentEmployee}
+                      onChange={(event) => setSelectedPaymentEmployee(event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:min-w-52"
+                    >
+                      <option value="">All employees</option>
+                      {allEmployees.map((employee) => <option key={employee.name} value={employee.name}>{employee.name}</option>)}
+                    </select>
+                  </label>
+                  <button onClick={() => setShowPaymentForm(true)} className="flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"><Plus size={16} /> Record payment</button>
+                </div>
+              </div>
+              <div className="border-b p-6">
+                <div className="mb-4">
+                  <h3 className="font-semibold text-slate-900">Salary outstanding</h3>
+                  <p className="mt-1 text-sm text-slate-500">
+                    {selectedPaymentEmployee || "All employees"} - balances include recorded salary payments and advances.
+                  </p>
+                </div>
+                {paymentBalanceLoading
+                  ? <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">Loading salary balances for {selectedPaymentMonth}...</p>
+                  : paymentBalanceError
+                    ? <p role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-rose-50 p-4 text-sm text-rose-700"><span>Unable to load salary balances.</span><button type="button" onClick={() => setDashboardRefreshVersion((current) => current + 1)} className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 font-medium text-rose-700 hover:bg-rose-100">Try again</button></p>
+                    : <div className="grid gap-3 sm:grid-cols-3">
+                      <div className="rounded-xl border border-blue-100 bg-blue-50 p-4">
+                        <p className="text-sm text-slate-600">Left to pay in {selectedPaymentMonth}</p>
+                        <p className="mt-2 text-2xl font-semibold text-slate-900">₹{paymentBalanceSummary.currentDue.toLocaleString("en-IN")}</p>
+                      </div>
+                      <div className="rounded-xl border border-amber-100 bg-amber-50 p-4">
+                        <p className="text-sm text-slate-600">Unpaid from {previousPaymentMonth}</p>
+                        <p className="mt-2 text-2xl font-semibold text-slate-900">₹{paymentBalanceSummary.previousDue.toLocaleString("en-IN")}</p>
+                        <p className="mt-1 text-xs text-slate-500">{paymentBalanceSummary.previousDue > 0 ? "Previous month's salary is still due." : "No unpaid salary from last month."}</p>
+                      </div>
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                        <p className="text-sm text-slate-600">Total salary still due</p>
+                        <p className="mt-2 text-2xl font-semibold text-slate-900">₹{paymentBalanceSummary.totalDue.toLocaleString("en-IN")}</p>
+                        <p className="mt-1 text-xs text-slate-500">Current month plus previous month.</p>
+                      </div>
+                    </div>}
+              </div>
+              <div className="border-b px-6 py-4">
+                <h3 className="font-semibold text-slate-900">Payment history</h3>
+                <p className="mt-1 text-sm text-slate-500">All dates are shown for the selected employee.</p>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[700px] text-left text-sm">
+                  <thead className="bg-slate-50 text-xs font-medium text-slate-500">
+                    <tr><th className="px-6 py-3">Employee</th><th className="px-6 py-3">Amount</th><th className="px-6 py-3">Date</th><th className="px-6 py-3">Method</th><th className="px-6 py-3">Status</th></tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {filteredPaymentRecords.map((record) => (
+                      <tr key={record._id}>
+                        <td className="px-6 py-4 font-medium">{record.employeeName}</td>
+                        <td className="px-6 py-4">₹{record.amount.toLocaleString("en-IN")}</td>
+                        <td className="px-6 py-4 text-slate-500">{record.date}</td>
+                        <td className="px-6 py-4 text-slate-500">{record.method}</td>
+                        <td className="px-6 py-4">{record.status}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {filteredPaymentRecords.length === 0 && (
+                  <p className="p-8 text-center text-sm text-slate-500">
+                    {selectedPaymentEmployee ? `No payments recorded for ${selectedPaymentEmployee}.` : "No payments recorded yet."}
+                  </p>
+                )}
+              </div>
+              <div className="border-t p-4"><button onClick={() => setActive("Dashboard")} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Back to dashboard</button></div>
+            </div>
+          </section>
+        )}
         {active === "Employee ledger" && (
           <section className="mx-auto max-w-[1500px] p-4 sm:p-8">
             <div className="rounded-xl border bg-white shadow-sm shadow-slate-100">
@@ -891,7 +1221,106 @@ export default function Home() {
           </section>
         )}
         {active === "Staff expenses" && <section className="mx-auto max-w-[1500px] p-4 sm:p-8"><div className="rounded-xl border bg-white shadow-sm shadow-slate-100"><div className="flex flex-col justify-between gap-4 border-b p-6 sm:flex-row sm:items-center"><div><h2 className="text-2xl font-semibold">Staff expenses</h2><p className="mt-1 text-sm text-slate-500">Track staff expenses against your monthly budget.</p></div><button onClick={() => { setEditingExpense(null); setShowExpenseForm(true); }} className="flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"><Plus size={16} /> Add expense</button></div><div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left text-sm"><thead className="bg-slate-50 text-xs font-medium text-slate-500"><tr><th className="px-6 py-3">Category</th><th className="px-6 py-3">Amount</th><th className="px-6 py-3">Date</th><th className="px-6 py-3">Description</th><th className="px-6 py-3">Status</th><th className="px-6 py-3">Actions</th></tr></thead><tbody className="divide-y">{expenseRecords.map((record) => <tr key={record._id}><td className="px-6 py-4 font-medium">{record.category}</td><td className="px-6 py-4">₹{record.amount.toLocaleString("en-IN")}</td><td className="px-6 py-4 text-slate-500">{record.date}</td><td className="px-6 py-4 text-slate-500">{record.description}</td><td className="px-6 py-4">{record.status}</td><td className="px-6 py-4"><div className="flex gap-2"><button type="button" onClick={() => editExpense(record)} className="rounded-lg border px-3 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50">Edit</button><button type="button" onClick={() => deleteExpense(record)} className="rounded-lg border border-rose-200 px-3 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50">Remove</button></div></td></tr>)}</tbody></table>{expenseRecords.length === 0 && <p className="p-8 text-center text-sm text-slate-500">No staff expenses recorded yet.</p>}</div><div className="border-t p-4"><button onClick={() => setActive("Dashboard")} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Back to dashboard</button></div></div></section>}
-        {active === "Reports & analytics" && <section className="mx-auto max-w-[1500px] p-4 sm:p-8"><div className="rounded-xl border bg-white shadow-sm shadow-slate-100"><div className="flex flex-col justify-between gap-4 border-b p-6 sm:flex-row sm:items-center"><div><h2 className="text-2xl font-semibold">Reports & analytics</h2><p className="mt-1 text-sm text-slate-500">Review payroll trends and download business reports.</p></div><button onClick={generateReport} className="flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"><Download size={16} /> Generate report</button></div><div className="grid gap-4 p-6 sm:grid-cols-2 lg:grid-cols-4"><div className="rounded-lg bg-slate-50 p-4"><p className="text-xs text-slate-500">Employees</p><p className="mt-1 text-xl font-semibold">{allEmployees.length}</p></div><div className="rounded-lg bg-slate-50 p-4"><p className="text-xs text-slate-500">Payments</p><p className="mt-1 text-xl font-semibold">₹{totalAmount(paymentRecords).toLocaleString("en-IN")}</p></div><div className="rounded-lg bg-slate-50 p-4"><p className="text-xs text-slate-500">Advances</p><p className="mt-1 text-xl font-semibold">₹{totalAmount(advanceRecords).toLocaleString("en-IN")}</p></div><div className="rounded-lg bg-slate-50 p-4"><p className="text-xs text-slate-500">Expenses</p><p className="mt-1 text-xl font-semibold">₹{totalAmount(expenseRecords).toLocaleString("en-IN")}</p></div></div><div className="border-t p-4"><button onClick={() => setActive("Dashboard")} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Back to dashboard</button></div></div></section>}
+        {active === "Reports & analytics" && (
+          <section className="mx-auto max-w-[1500px] p-4 sm:p-8">
+            <div className="rounded-xl border bg-white shadow-sm shadow-slate-100">
+              <div className="flex flex-col justify-between gap-4 border-b p-6 lg:flex-row lg:items-center">
+                <div>
+                  <h2 className="text-2xl font-semibold">Reports & analytics</h2>
+                  <p className="mt-1 text-sm text-slate-500">Monthly payroll, attendance and expense summary.</p>
+                  <p className="mt-1 text-xs text-slate-400">Comparing {selectedReportMonth} with {previousReportMonth}.</p>
+                </div>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                  <label className="block text-sm font-medium text-slate-700">
+                    Month &amp; year
+                    <input
+                      aria-label="Select report month and year"
+                      type="month"
+                      value={selectedReportMonth}
+                      onChange={(event) => {
+                        if (event.target.value) setSelectedReportMonth(event.target.value);
+                      }}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                    />
+                  </label>
+                  <button type="button" onClick={() => setReportRefreshVersion((current) => current + 1)} disabled={reportLoading} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">Refresh report</button>
+                  <button type="button" onClick={generateReport} disabled={reportLoading || reportError || !reportPeriod || !reportTotals} className="flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"><Download size={16} /> Download report</button>
+                </div>
+              </div>
+              {reportLoading
+                ? <p className="p-8 text-center text-sm text-slate-500">Loading reports for {selectedReportMonth}...</p>
+                : reportError
+                  ? <div role="alert" className="m-6 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-rose-50 p-4 text-sm text-rose-700"><span>Unable to load report data for {selectedReportMonth}.</span><button type="button" onClick={() => setReportRefreshVersion((current) => current + 1)} className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 font-medium text-rose-700 hover:bg-rose-100">Try again</button></div>
+                  : reportPeriod && previousReportPeriod && reportTotals && (
+                    <>
+                      <div className="grid gap-4 p-6 sm:grid-cols-2 lg:grid-cols-3">
+                        <div className="rounded-xl border bg-slate-50 p-4"><p className="text-sm text-slate-500">Active employees</p><p className="mt-2 text-2xl font-semibold">{storedEmployees.length}</p></div>
+                        <div className="rounded-xl border bg-blue-50 p-4"><p className="text-sm text-slate-600">Net payroll</p><p className="mt-2 text-2xl font-semibold">₹{reportTotals.current.netPayroll.toLocaleString("en-IN")}</p><p className="mt-1 text-xs text-slate-500">Previous: ₹{reportTotals.previous.netPayroll.toLocaleString("en-IN")}</p></div>
+                        <div className="rounded-xl border bg-emerald-50 p-4"><p className="text-sm text-slate-600">Salary paid</p><p className="mt-2 text-2xl font-semibold">₹{reportTotals.current.salaryPaid.toLocaleString("en-IN")}</p><p className="mt-1 text-xs text-slate-500">Previous: ₹{reportTotals.previous.salaryPaid.toLocaleString("en-IN")}</p></div>
+                        <div className="rounded-xl border bg-amber-50 p-4"><p className="text-sm text-slate-600">Salary still due</p><p className="mt-2 text-2xl font-semibold">₹{reportTotals.current.salaryDue.toLocaleString("en-IN")}</p><p className="mt-1 text-xs text-slate-500">Previous: ₹{reportTotals.previous.salaryDue.toLocaleString("en-IN")}</p></div>
+                        <div className="rounded-xl border bg-violet-50 p-4"><p className="text-sm text-slate-600">Advances</p><p className="mt-2 text-2xl font-semibold">₹{reportTotals.current.advances.toLocaleString("en-IN")}</p><p className="mt-1 text-xs text-slate-500">Previous: ₹{reportTotals.previous.advances.toLocaleString("en-IN")}</p></div>
+                        <div className="rounded-xl border bg-rose-50 p-4"><p className="text-sm text-slate-600">Staff expenses</p><p className="mt-2 text-2xl font-semibold">₹{reportTotals.current.expenses.toLocaleString("en-IN")}</p><p className="mt-1 text-xs text-slate-500">Previous: ₹{reportTotals.previous.expenses.toLocaleString("en-IN")}</p></div>
+                      </div>
+                      <div className="grid gap-6 border-t p-6 lg:grid-cols-2">
+                        <div className="rounded-xl border p-4">
+                          <h3 className="font-semibold text-slate-900">Month-over-month trend</h3>
+                          <p className="mt-1 text-sm text-slate-500">Payments, advances and expenses.</p>
+                          <div className="mt-4 h-72">
+                            <ResponsiveContainer width="100%" height="100%">
+                              <BarChart data={reportTrendData}>
+                                <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                                <XAxis dataKey="month" />
+                                <YAxis />
+                                <Tooltip />
+                                <Legend />
+                                <Bar dataKey="salaryPaid" name="Salary paid" fill="#2563eb" radius={[4, 4, 0, 0]} />
+                                <Bar dataKey="advances" name="Advances" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
+                                <Bar dataKey="expenses" name="Expenses" fill="#f43f5e" radius={[4, 4, 0, 0]} />
+                              </BarChart>
+                            </ResponsiveContainer>
+                          </div>
+                        </div>
+                        <div className="rounded-xl border bg-slate-50 p-5">
+                          <h3 className="font-semibold text-slate-900">Attendance summary</h3>
+                          <p className="mt-1 text-sm text-slate-500">{selectedReportMonth}</p>
+                          <div className="mt-5 grid grid-cols-2 gap-3">
+                            <div className="rounded-lg border bg-white p-4"><p className="text-sm text-slate-500">Present days</p><p className="mt-2 text-2xl font-semibold">{reportTotals.current.presentDays}</p></div>
+                            <div className="rounded-lg border bg-white p-4"><p className="text-sm text-slate-500">Absent / leave days</p><p className="mt-2 text-2xl font-semibold">{reportTotals.current.absentAndLeaveDays}</p></div>
+                          </div>
+                          <p className="mt-4 text-xs text-slate-500">Salary remaining is calculated after recorded payments, advances and attendance deductions.</p>
+                        </div>
+                      </div>
+                      <div className="border-t">
+                        <div className="p-6">
+                          <h3 className="font-semibold text-slate-900">Employee payroll breakdown</h3>
+                          <p className="mt-1 text-sm text-slate-500">Payroll detail for {selectedReportMonth}.</p>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[950px] text-left text-sm">
+                            <thead className="bg-slate-50 text-xs font-medium text-slate-500"><tr><th className="px-6 py-3">Employee</th><th className="px-6 py-3">Base salary</th><th className="px-6 py-3">Leave deduction</th><th className="px-6 py-3">Net salary</th><th className="px-6 py-3">Paid</th><th className="px-6 py-3">Advances</th><th className="px-6 py-3">Salary left</th></tr></thead>
+                            <tbody className="divide-y">
+                              {reportPeriod.ledger.map((record) => (
+                                <tr key={record.employeeName}>
+                                  <td className="px-6 py-4 font-medium">{record.employeeName}</td>
+                                  <td className="px-6 py-4">₹{record.salary.toLocaleString("en-IN")}</td>
+                                  <td className="px-6 py-4">₹{record.leaveDeduction.toLocaleString("en-IN")}</td>
+                                  <td className="px-6 py-4">₹{record.netSalary.toLocaleString("en-IN")}</td>
+                                  <td className="px-6 py-4">₹{record.totalPayments.toLocaleString("en-IN")}</td>
+                                  <td className="px-6 py-4">₹{record.totalAdvances.toLocaleString("en-IN")}</td>
+                                  <td className="px-6 py-4 font-semibold">₹{record.remainingSalary.toLocaleString("en-IN")}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                          {reportPeriod.ledger.length === 0 && <p className="p-8 text-center text-sm text-slate-500">No payroll data for this month.</p>}
+                        </div>
+                      </div>
+                    </>
+                  )}
+              <div className="border-t p-4"><button onClick={() => setActive("Dashboard")} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Back to dashboard</button></div>
+            </div>
+          </section>
+        )}
         {active === "Audit logs" && <section className="mx-auto max-w-[1500px] p-4 sm:p-8"><div className="rounded-xl border bg-white shadow-sm shadow-slate-100"><div className="border-b p-6"><h2 className="text-2xl font-semibold">Audit logs</h2><p className="mt-1 text-sm text-slate-500">Review recorded activity across the payroll workspace.</p></div><div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm"><thead className="bg-slate-50 text-xs font-medium text-slate-500"><tr><th className="px-6 py-3">Action</th><th className="px-6 py-3">Entity</th><th className="px-6 py-3">Details</th><th className="px-6 py-3">Actor</th><th className="px-6 py-3">Time</th></tr></thead><tbody className="divide-y">{auditLogs.map((log) => <tr key={log._id}><td className="px-6 py-4 font-medium">{log.action}</td><td className="px-6 py-4">{log.entity}</td><td className="px-6 py-4 text-slate-500">{log.details}</td><td className="px-6 py-4 text-slate-500">{log.actor}</td><td className="px-6 py-4 text-slate-500">{new Date(log.createdAt).toLocaleString()}</td></tr>)}</tbody></table>{auditLogs.length === 0 && <p className="p-8 text-center text-sm text-slate-500">No audit activity recorded yet.</p>}</div><div className="border-t p-4"><button onClick={() => setActive("Dashboard")} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Back to dashboard</button></div></div></section>}
         {active === "Settings" && <section className="mx-auto max-w-[1500px] p-4 sm:p-8"><form onSubmit={saveSettings} className="max-w-2xl rounded-xl border bg-white shadow-sm shadow-slate-100"><div className="border-b p-6"><h2 className="text-2xl font-semibold">Settings</h2><p className="mt-1 text-sm text-slate-500">Manage company and payroll preferences.</p></div><div className="space-y-5 p-6"><label className="block text-sm font-medium text-slate-700">Company name<input required value={settingsForm.companyName} onChange={(event) => setSettingsForm({ ...settingsForm, companyName: event.target.value })} className="mt-1 w-full rounded-lg border px-3 py-2 outline-none focus:border-blue-500" /></label><label className="block text-sm font-medium text-slate-700">Admin email<input required type="email" value={settingsForm.adminEmail} onChange={(event) => setSettingsForm({ ...settingsForm, adminEmail: event.target.value })} className="mt-1 w-full rounded-lg border px-3 py-2 outline-none focus:border-blue-500" /></label><div className="grid gap-5 sm:grid-cols-2"><label className="block text-sm font-medium text-slate-700">Currency<select value={settingsForm.currency} onChange={(event) => setSettingsForm({ ...settingsForm, currency: event.target.value })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2 outline-none focus:border-blue-500"><option>INR</option><option>USD</option><option>EUR</option></select></label><label className="block text-sm font-medium text-slate-700">Payroll day<input required min="1" max="31" type="number" value={settingsForm.payrollDay} onChange={(event) => setSettingsForm({ ...settingsForm, payrollDay: event.target.value })} className="mt-1 w-full rounded-lg border px-3 py-2 outline-none focus:border-blue-500" /></label></div></div><div className="flex gap-3 border-t p-6"><button disabled={savingSettings} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{savingSettings ? "Saving..." : "Save settings"}</button><button type="button" onClick={() => setActive("Dashboard")} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Back to dashboard</button></div></form></section>}
         {sectionDetails[active] && <section className="mx-auto max-w-[1500px] p-4 sm:p-8"><div className="rounded-xl border bg-white p-6 shadow-sm shadow-slate-100 sm:p-8"><div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-blue-600"><LayoutDashboard size={22} /></div><h2 className="mt-5 text-2xl font-semibold">{active}</h2><p className="mt-2 max-w-xl text-sm text-slate-500">{sectionDetails[active].description}</p><div className="mt-8 flex flex-wrap gap-3"><button onClick={() => showToast(`${sectionDetails[active].action} opened`)} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">{sectionDetails[active].action}</button><button onClick={() => setActive("Dashboard")} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Back to dashboard</button></div></div></section>}
@@ -909,7 +1338,71 @@ export default function Home() {
         </div>
         <div className="mt-6 flex justify-end gap-3"><button type="button" onClick={() => { setShowAttendanceForm(false); setEditingAttendance(false); }} className="rounded-lg border px-4 py-2 text-sm font-medium">Cancel</button><button disabled={savingAttendance} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{savingAttendance ? "Saving..." : editingAttendance ? "Save changes" : "Save attendance"}</button></div>
       </form></div>}
-      {showEmployeeForm && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4" onClick={() => { setShowEmployeeForm(false); setEditingEmployee(null); }}><form onSubmit={saveEmployee} className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl" onClick={(event) => event.stopPropagation()}><div className="flex items-start justify-between"><div><h3 className="text-lg font-semibold">{editingEmployee ? "Edit employee" : "Add employee"}</h3><p className="mt-1 text-sm text-slate-500">This record will be saved in MongoDB.</p></div><button type="button" onClick={() => { setShowEmployeeForm(false); setEditingEmployee(null); }} aria-label="Close employee form" className="text-slate-400"><X size={18} /></button></div><div className="mt-6 space-y-4"><label className="block text-sm font-medium text-slate-700">Employee ID<input required pattern="[A-Za-z0-9_-]{2,20}" value={employeeForm.employeeId} onChange={(event) => setEmployeeForm({ ...employeeForm, employeeId: event.target.value.toUpperCase() })} placeholder="EMP001" className="mt-1 w-full rounded-lg border px-3 py-2 outline-none focus:border-blue-500" /><span className="mt-1 block text-xs font-normal text-slate-500">Short ID used for employee login. 2-20 letters, numbers, hyphens or underscores.</span></label><label className="block text-sm font-medium text-slate-700">Name<input required value={employeeForm.name} onChange={(event) => setEmployeeForm({ ...employeeForm, name: event.target.value })} className="mt-1 w-full rounded-lg border px-3 py-2 outline-none focus:border-blue-500" /></label><label className="block text-sm font-medium text-slate-700">Phone number<input required pattern="[0-9+()\\s-]{7,20}" value={employeeForm.phone} onChange={(event) => setEmployeeForm({ ...employeeForm, phone: event.target.value })} placeholder="+91 9876543210" className="mt-1 w-full rounded-lg border px-3 py-2 outline-none focus:border-blue-500" /></label><label className="flex items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" checked={employeeForm.whatsappOptIn} onChange={(event) => setEmployeeForm({ ...employeeForm, whatsappOptIn: event.target.checked })} /> Employee consented to WhatsApp notifications</label><label className="block text-sm font-medium text-slate-700">Role<input required value={employeeForm.role} onChange={(event) => setEmployeeForm({ ...employeeForm, role: event.target.value })} className="mt-1 w-full rounded-lg border px-3 py-2 outline-none focus:border-blue-500" /></label><label className="block text-sm font-medium text-slate-700">Joining date<input required type="date" value={employeeForm.joiningDate} onChange={(event) => setEmployeeForm({ ...employeeForm, joiningDate: event.target.value })} className="mt-1 w-full rounded-lg border px-3 py-2 outline-none focus:border-blue-500" /></label><label className="block text-sm font-medium text-slate-700">Total leave allowance (days)<input required min="0" step="1" type="number" value={employeeForm.totalLeaveAllowance} onChange={(event) => setEmployeeForm({ ...employeeForm, totalLeaveAllowance: event.target.value })} className="mt-1 w-full rounded-lg border px-3 py-2 outline-none focus:border-blue-500" /></label><label className="block text-sm font-medium text-slate-700">Monthly salary<input required min="0" type="number" value={employeeForm.salary} onChange={(event) => setEmployeeForm({ ...employeeForm, salary: event.target.value })} className="mt-1 w-full rounded-lg border px-3 py-2 outline-none focus:border-blue-500" /></label></div><div className="mt-6 flex justify-end gap-3"><button type="button" onClick={() => setShowEmployeeForm(false)} className="rounded-lg border px-4 py-2 text-sm font-medium">Cancel</button><button disabled={savingEmployee} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{savingEmployee ? "Saving..." : "Save employee"}</button></div></form></div>}
+      {showEmployeeForm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/40 p-3 sm:p-6"
+          onClick={() => { setShowEmployeeForm(false); setEditingEmployee(null); }}
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="employee-form-title"
+            onSubmit={saveEmployee}
+            onClick={(event) => event.stopPropagation()}
+            className="my-auto flex max-h-[calc(100vh-1.5rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl sm:max-h-[calc(100vh-3rem)]"
+          >
+            <div className="flex shrink-0 items-start justify-between border-b px-5 py-4 sm:px-7 sm:py-5">
+              <div>
+                <h3 id="employee-form-title" className="text-xl font-semibold text-slate-900">{editingEmployee ? "Edit employee" : "Add employee"}</h3>
+                <p className="mt-1 text-sm text-slate-500">{editingEmployee ? "Update employee and payroll details." : "Add the employee's details to your team."}</p>
+              </div>
+              <button type="button" onClick={() => { setShowEmployeeForm(false); setEditingEmployee(null); }} aria-label="Close employee form" className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"><X size={18} /></button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7">
+              <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
+                <label className="block text-sm font-medium text-slate-700">
+                  Employee ID
+                  <input required pattern="[A-Za-z0-9_-]{2,20}" value={employeeForm.employeeId} onChange={(event) => setEmployeeForm({ ...employeeForm, employeeId: event.target.value.toUpperCase() })} placeholder="EMP001" className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+                  <span className="mt-1 block text-xs font-normal text-slate-500">2-20 letters, numbers, hyphens or underscores.</span>
+                </label>
+                <label className="block text-sm font-medium text-slate-700">
+                  Full name
+                  <input required value={employeeForm.name} onChange={(event) => setEmployeeForm({ ...employeeForm, name: event.target.value })} autoComplete="name" className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+                </label>
+                <label className="block text-sm font-medium text-slate-700">
+                  Phone number
+                  <input required type="tel" pattern="[0-9+()\\s-]{7,20}" value={employeeForm.phone} onChange={(event) => setEmployeeForm({ ...employeeForm, phone: event.target.value })} placeholder="+91 9876543210" autoComplete="tel" className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+                </label>
+                <label className="block text-sm font-medium text-slate-700">
+                  Role
+                  <input required value={employeeForm.role} onChange={(event) => setEmployeeForm({ ...employeeForm, role: event.target.value })} className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+                </label>
+                <label className="block text-sm font-medium text-slate-700">
+                  Joining date
+                  <input required type="date" value={employeeForm.joiningDate} onChange={(event) => setEmployeeForm({ ...employeeForm, joiningDate: event.target.value })} className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+                </label>
+                <label className="block text-sm font-medium text-slate-700">
+                  Monthly salary
+                  <input required min="0" type="number" value={employeeForm.salary} onChange={(event) => setEmployeeForm({ ...employeeForm, salary: event.target.value })} className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+                </label>
+                <label className="block text-sm font-medium text-slate-700">
+                  Leave allowance
+                  <input required min="0" step="1" type="number" value={employeeForm.totalLeaveAllowance} onChange={(event) => setEmployeeForm({ ...employeeForm, totalLeaveAllowance: event.target.value })} className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+                  <span className="mt-1 block text-xs font-normal text-slate-500">Allowed leave days for this employee.</span>
+                </label>
+                <label className="flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-sm text-slate-700 sm:col-span-2">
+                  <input type="checkbox" checked={employeeForm.whatsappOptIn} onChange={(event) => setEmployeeForm({ ...employeeForm, whatsappOptIn: event.target.checked })} className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
+                  <span><span className="font-medium">WhatsApp notifications</span><span className="mt-0.5 block text-xs text-slate-500">The employee has consented to receive attendance and payment updates.</span></span>
+                </label>
+              </div>
+            </div>
+            <div className="flex shrink-0 justify-end gap-3 border-t bg-slate-50 px-5 py-4 sm:px-7">
+              <button type="button" onClick={() => { setShowEmployeeForm(false); setEditingEmployee(null); }} className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-100">Cancel</button>
+              <button disabled={savingEmployee} className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{savingEmployee ? "Saving..." : editingEmployee ? "Save changes" : "Add employee"}</button>
+            </div>
+          </form>
+        </div>
+      )}
       {showPayroll && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4"><div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl"><div className="flex items-start justify-between"><div><h3 className="text-lg font-semibold">Generate monthly payroll</h3><p className="mt-1 text-sm text-slate-500">Create and save salary payments for this month.</p></div><button onClick={() => setShowPayroll(false)} aria-label="Close dialog" className="text-slate-400"><X size={18} /></button></div><div className="mt-6 rounded-lg border bg-slate-50 p-4"><div className="flex justify-between text-sm"><span className="text-slate-500">Payroll period</span><strong>{payrollMonth}</strong></div><div className="mt-3 flex justify-between text-sm"><span className="text-slate-500">Active employees</span><strong>{allEmployees.length} employees</strong></div><div className="mt-3 flex justify-between text-sm"><span className="text-slate-500">Estimated gross</span><strong>₹{totalSalary.toLocaleString("en-IN")}</strong></div><p className="mt-3 text-xs text-slate-500">Leave deductions and advances already paid will be deducted before payments are created. A second run for this month is blocked.</p></div><label className="mt-5 block text-sm font-medium text-slate-700">Payment method<select value={payrollPaymentMethod} onChange={(event) => setPayrollPaymentMethod(event.target.value)} className="mt-1 w-full rounded-lg border bg-white px-3 py-2 outline-none focus:border-blue-500"><option>Bank transfer</option><option>UPI</option><option>Cash</option></select></label><div className="mt-6 flex justify-end gap-3"><button onClick={() => setShowPayroll(false)} disabled={savingPayroll} className="rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-50">Cancel</button><button onClick={generatePayroll} disabled={savingPayroll || allEmployees.length === 0} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{savingPayroll ? "Creating..." : "Generate records"}</button></div></div></div>}
       {panel && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4" onClick={() => setPanel(null)}><div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl" onClick={(event) => event.stopPropagation()}><div className="flex items-start justify-between"><div><h3 className="text-lg font-semibold">{panel}</h3><p className="mt-1 text-sm text-slate-500">This workspace is ready for {panel.toLowerCase()}.</p></div><button onClick={() => setPanel(null)} aria-label="Close panel" className="text-slate-400"><X size={18} /></button></div><div className="mt-6 rounded-lg border bg-slate-50 p-4 text-sm text-slate-600">{panel === "Notifications" ? "No new notifications." : panel === "Account" ? "Signed in as Divyansh Jain, Super Admin." : "Use the navigation to continue managing this area."}</div><div className="mt-6 flex justify-end gap-3"><button onClick={() => setPanel(null)} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700">Done</button>{panel === "Account" && <button onClick={logout} className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700">Log out</button>}</div></div></div>}
       {selectedEmployee && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4" onClick={() => setSelectedEmployee(null)}><div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl" onClick={(event) => event.stopPropagation()}><div className="flex items-start justify-between"><div><h3 className="text-lg font-semibold">{selectedEmployee.name}</h3><p className="mt-1 text-sm text-slate-500">{selectedEmployee.role}</p></div><button onClick={() => setSelectedEmployee(null)} aria-label="Close employee details" className="text-slate-400"><X size={18} /></button></div><div className="mt-6 grid grid-cols-2 gap-3 rounded-lg border bg-slate-50 p-4 text-sm"><span className="text-slate-500">Phone</span><strong className="text-right">{selectedEmployee.phone || "—"}</strong><span className="text-slate-500">Joining date</span><strong className="text-right">{selectedEmployee.joiningDate || "—"}</strong><span className="text-slate-500">Leave allowance</span><strong className="text-right">{selectedEmployee.totalLeaveAllowance || 0} days</strong><span className="text-slate-500">Unpaid leave</span><strong className="text-right">{selectedEmployee.unpaidLeaveDays || 0} days</strong><span className="text-slate-500">Leave deduction</span><strong className="text-right">₹{(selectedEmployee.leaveDeduction || 0).toLocaleString("en-IN")}</strong><span className="text-slate-500">Net salary</span><strong className="text-right">{selectedEmployee.amount}</strong><span className="text-slate-500">Status</span><strong className="text-right">{selectedEmployee.status}</strong></div><div className="mt-6 flex justify-end"><button onClick={() => setSelectedEmployee(null)} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white">Close</button></div></div></div>}

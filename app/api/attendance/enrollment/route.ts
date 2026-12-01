@@ -80,3 +80,21 @@ export async function PUT(request: Request) {
     return NextResponse.json({ error: "Unable to update face enrollment" }, { status: 500 });
   }
 }
+
+export async function DELETE(request: Request) {
+  const cookieStore = await cookies();
+  if (!isValidAuthToken(cookieStore.get(authCookieName)?.value)) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+
+  const employeeId = new URL(request.url).searchParams.get("employeeId")?.trim() || "";
+  if (!Types.ObjectId.isValid(employeeId)) return NextResponse.json({ error: "A valid employee is required" }, { status: 400 });
+
+  try {
+    await connectToDatabase();
+    const result = await FaceEnrollment.deleteOne({ employeeId });
+    if (result.deletedCount === 0) return NextResponse.json({ error: "Enrollment not found" }, { status: 404 });
+    return NextResponse.json({ success: true, employeeId });
+  } catch (error) {
+    console.error("Failed to delete face enrollment", error);
+    return NextResponse.json({ error: "Unable to delete face enrollment" }, { status: 500 });
+  }
+}
