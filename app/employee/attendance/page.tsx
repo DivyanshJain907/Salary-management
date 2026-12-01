@@ -4,27 +4,10 @@ import { Camera, Loader2, LogOut, MapPin } from "lucide-react";
 import NextImage from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { getFaceDescriptor, getFaceProcessingError } from "@/lib/browser-face";
+import { getIndiaAttendanceTime, isAttendanceCutoffReached } from "@/lib/attendance-time";
 
 type CaptureState = "idle" | "requesting" | "ready" | "failed";
 type AttendanceHistoryRecord = { date: string; status: string; note?: string };
-
-function getIndiaAttendanceTime() {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date());
-  const part = (type: string) => parts.find((item) => item.type === type)?.value || "";
-  return {
-    date: `${part("year")}-${part("month")}-${part("day")}`,
-    hour: Number(part("hour")),
-    minute: Number(part("minute")),
-  };
-}
 
 export default function EmployeeAttendancePage() {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -48,6 +31,8 @@ export default function EmployeeAttendancePage() {
   const [selfieDescriptor, setSelfieDescriptor] = useState<number[]>([]);
   const [attendanceHistory, setAttendanceHistory] = useState<AttendanceHistoryRecord[]>([]);
   const [attendanceHistoryAvailable, setAttendanceHistoryAvailable] = useState(true);
+  const [canCheckOut, setCanCheckOut] = useState(false);
+  const [cutoffReached, setCutoffReached] = useState(false);
 
   useEffect(() => () => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -72,6 +57,8 @@ export default function EmployeeAttendancePage() {
           setEmployeeName(result.employee?.name || "");
           setAttendanceHistory(Array.isArray(result.attendanceHistory) ? result.attendanceHistory : []);
           setAttendanceHistoryAvailable(result.attendanceHistoryAvailable !== false);
+          setCanCheckOut(result.canCheckOut === true);
+          setCutoffReached(isAttendanceCutoffReached());
         })
         .catch(() => undefined);
     }, 0);
@@ -92,12 +79,14 @@ export default function EmployeeAttendancePage() {
         const result = await response.json();
         setAttendanceHistory(Array.isArray(result.attendanceHistory) ? result.attendanceHistory : []);
         setAttendanceHistoryAvailable(result.attendanceHistoryAvailable !== false);
+        setCanCheckOut(result.canCheckOut === true);
         refreshedDate = date;
       } finally {
         refreshing = false;
       }
     };
     const timer = window.setInterval(() => {
+      setCutoffReached(isAttendanceCutoffReached());
       void refreshAfterCutoff().catch(() => setEmployeeMessage("Unable to refresh today's attendance status."));
     }, 30_000);
     return () => window.clearInterval(timer);
@@ -124,6 +113,8 @@ export default function EmployeeAttendancePage() {
         const profile = await profileResponse.json();
         setAttendanceHistory(Array.isArray(profile.attendanceHistory) ? profile.attendanceHistory : []);
         setAttendanceHistoryAvailable(profile.attendanceHistoryAvailable !== false);
+        setCanCheckOut(profile.canCheckOut === true);
+        setCutoffReached(isAttendanceCutoffReached());
       } catch {
         setEmployeeMessage("Signed in, but attendance history could not be loaded.");
       }
@@ -276,6 +267,7 @@ export default function EmployeeAttendancePage() {
         };
         setAttendanceHistory((current) => [record, ...current.filter((item) => item.date !== record.date)]);
       }
+      setCanCheckOut(eventType === "check_in");
       setWhatsappLink(typeof result.whatsappLink === "string" ? result.whatsappLink : "");
       const whatsappMessage =
         result.whatsapp?.status === "sent"
@@ -305,6 +297,7 @@ export default function EmployeeAttendancePage() {
     await fetch("/api/auth/employee/logout", { method: "POST" });
     setAuthenticated(false);
     setEmployeeName("");
+    setCanCheckOut(false);
     setEmployeeMessage("Signed out. Sign in again when you are ready.");
   };
 
@@ -349,9 +342,10 @@ export default function EmployeeAttendancePage() {
           {attendanceMessage && <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">{attendanceMessage}</div>}
           {whatsappLink && <a href={whatsappLink} target="_blank" rel="noopener noreferrer" className="mt-3 flex min-h-11 items-center justify-center rounded-lg border border-emerald-600 px-4 py-3 text-sm font-semibold text-emerald-700">Open WhatsApp confirmation</a>}
           <div className="mt-4 grid grid-cols-2 gap-3">
-            <button onClick={() => submitAttendance("check_in")} disabled={!authenticated || !selfie || selfieDescriptor.length !== 128 || submitting} className="rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50">{submitting ? "Submitting..." : "Check in"}</button>
-            <button onClick={() => submitAttendance("check_out")} disabled={!authenticated || !selfie || selfieDescriptor.length !== 128 || submitting} className="rounded-lg border border-blue-600 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50">Check out</button>
+            {!cutoffReached && <button onClick={() => submitAttendance("check_in")} disabled={!authenticated || !selfie || selfieDescriptor.length !== 128 || submitting} className="rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50">{submitting ? "Submitting..." : "Check in"}</button>}
+            {!cutoffReached && canCheckOut && <button onClick={() => submitAttendance("check_out")} disabled={!authenticated || !selfie || selfieDescriptor.length !== 128 || submitting} className="rounded-lg border border-blue-600 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50">Check out</button>}
           </div>
+          {cutoffReached && <p className="mt-3 text-center text-sm text-slate-500">Attendance closes at 11:59 AM IST. Contact an administrator for corrections.</p>}
         </section>
         {authenticated && <section className="mt-4 rounded-xl border bg-white p-5 shadow-sm">
           <h2 className="font-semibold">My attendance this month</h2>

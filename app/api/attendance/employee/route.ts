@@ -14,6 +14,7 @@ import { faceVerificationProvider } from "@/lib/attendance-verification";
 import { randomUUID } from "crypto";
 import { Types } from "mongoose";
 import { sendVerifiedAttendanceWhatsapp } from "@/lib/whatsapp";
+import { getIndiaAttendanceTime, isAttendanceCutoffReached } from "@/lib/attendance-time";
 
 export const runtime = "nodejs";
 
@@ -28,20 +29,23 @@ export async function GET() {
     AttendanceBranch.findOne({ enabled: true }).lean(),
     AttendanceEvent.find({ employeeId }).sort({ occurredAt: -1 }).limit(20).lean(),
   ]);
-  const attendanceDateParts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata",
-    year: "numeric",
-    month: "2-digit",
-  }).formatToParts(new Date());
-  const part = (type: string) => attendanceDateParts.find((item) => item.type === type)?.value || "";
-  const attendanceMonth = `${part("year")}-${part("month")}`;
-  const attendanceHistoryAvailable = employee
-    ? await Employee.countDocuments({ name: employee.name }) === 1
-    : false;
+  const attendanceDate = getIndiaAttendanceTime().date;
+  const attendanceDayStart = new Date(`${attendanceDate}T00:00:00+05:30`);
+  const [attendanceHistoryAvailable, latestVerifiedAttendanceEvent] = await Promise.all([
+    employee
+      ? Employee.countDocuments({ name: employee.name }).then((count) => count === 1)
+      : Promise.resolve(false),
+    AttendanceEvent.findOne({
+      employeeId,
+      eventType: { $in: ["check_in", "check_out"] },
+      status: "verified",
+      occurredAt: { $gte: attendanceDayStart },
+    }).sort({ occurredAt: -1 }).select("eventType").lean<{ eventType: string } | null>(),
+  ]);
   const attendanceHistory = attendanceHistoryAvailable && employee
     ? await Attendance.find({
       employeeName: employee.name,
-      date: { $regex: `^${attendanceMonth}` },
+      date: { $regex: `^${attendanceDate.slice(0, 7)}` },
     }).sort({ date: -1 }).limit(31).lean()
     : [];
   return NextResponse.json({
@@ -49,6 +53,7 @@ export async function GET() {
     employee,
     branch,
     events,
+    canCheckOut: latestVerifiedAttendanceEvent?.eventType === "check_in",
     attendanceHistoryAvailable,
     attendanceHistory: attendanceHistory.map((record) => ({
       ...record,
@@ -63,10 +68,26 @@ export async function POST(request: Request) {
   if (!employeeId) {
     return NextResponse.json({ error: "Employee authentication required" }, { status: 401 });
   }
+  if (isAttendanceCutoffReached()) {
+    return NextResponse.json({ error: "Employee attendance closes at 11:59 AM IST. Contact an administrator to update today's attendance." }, { status: 403 });
+  }
   try {
     await connectToDatabase();
     const body = await request.json();
     const eventType = body.eventType === "check_out" ? "check_out" : "check_in";
+    const attendanceDate = getIndiaAttendanceTime().date;
+    const attendanceDayStart = new Date(`${attendanceDate}T00:00:00+05:30`);
+    if (eventType === "check_out") {
+      const latestVerifiedAttendanceEvent = await AttendanceEvent.findOne({
+        employeeId,
+        eventType: { $in: ["check_in", "check_out"] },
+        status: "verified",
+        occurredAt: { $gte: attendanceDayStart },
+      }).sort({ occurredAt: -1 }).select("eventType").lean<{ eventType: string } | null>();
+      if (latestVerifiedAttendanceEvent?.eventType !== "check_in") {
+        return NextResponse.json({ error: "A verified check-in is required before checking out." }, { status: 409 });
+      }
+    }
     const latitude = typeof body.latitude === "number" ? body.latitude : NaN;
     const longitude = typeof body.longitude === "number" ? body.longitude : NaN;
     const accuracyMeters = typeof body.accuracyMeters === "number" ? body.accuracyMeters : null;
@@ -179,6 +200,10 @@ export async function POST(request: Request) {
       selfieDescriptor,
       referenceDescriptor: enrollment.referenceDescriptor,
     });
+    const verifiedAt = new Date();
+    if (result.status === "verified" && isAttendanceCutoffReached(verifiedAt)) {
+      return NextResponse.json({ error: "Employee attendance closes at 11:59 AM IST. Contact an administrator to update today's attendance." }, { status: 403 });
+    }
     const verification = await AttendanceVerification.create({
       sessionId: verificationSessionId,
       employeeId,
@@ -195,7 +220,7 @@ export async function POST(request: Request) {
       branchId: branch._id,
       eventType,
       status: result.status,
-      occurredAt: new Date(),
+      occurredAt: verifiedAt,
       latitude,
       longitude,
       accuracyMeters,
@@ -212,15 +237,7 @@ export async function POST(request: Request) {
       const employee = await Employee.findById(employeeId).select("name phone whatsappOptIn").lean<{ name: string; phone?: string; whatsappOptIn?: boolean }>();
       if (!employee) return NextResponse.json({ error: "Employee record not found" }, { status: 404 });
 
-      const attendanceDateParts = new Intl.DateTimeFormat("en-CA", {
-        timeZone: "Asia/Kolkata",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-      }).formatToParts(new Date());
-      const part = (type: string) => attendanceDateParts.find((item) => item.type === type)?.value || "";
-      const attendanceDate = `${part("year")}-${part("month")}-${part("day")}`;
-      const checkedInAt = new Date();
+      const checkedInAt = verifiedAt;
       const checkedInTime = checkedInAt.toLocaleTimeString("en-IN", {
         timeZone: "Asia/Kolkata",
         hour: "2-digit",

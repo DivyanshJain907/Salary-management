@@ -2,6 +2,7 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { AttendanceBranch } from "@/models/AttendanceBranch";
 import { Attendance } from "@/models/Attendance";
 import { Employee } from "@/models/Employee";
+import { getIndiaAttendanceTime, isAttendanceCutoffReached } from "@/lib/attendance-time";
 
 type AutoAbsenceResult = {
   attendanceDate: string;
@@ -13,31 +14,12 @@ type AutoAbsenceResult = {
 
 const completedRuns = new Map<string, Promise<AutoAbsenceResult>>();
 
-function getIndiaDateParts(date: Date) {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date);
-  const part = (type: string) => parts.find((item) => item.type === type)?.value || "";
-  return {
-    date: `${part("year")}-${part("month")}-${part("day")}`,
-    hour: Number(part("hour")),
-    minute: Number(part("minute")),
-  };
-}
-
 export function getAttendanceDateInIndia(date = new Date()) {
-  return getIndiaDateParts(date).date;
+  return getIndiaAttendanceTime(date).date;
 }
 
 export function isAutoAbsenceCutoffReached(date = new Date()) {
-  const { hour, minute } = getIndiaDateParts(date);
-  return hour > 11 || (hour === 11 && minute >= 59);
+  return isAttendanceCutoffReached(date);
 }
 
 function isDuplicateKeyError(error: unknown) {
@@ -97,7 +79,7 @@ async function createMissingAbsences(attendanceDate: string, now: Date): Promise
 }
 
 export async function ensureMissingEmployeesAreAbsent(now = new Date()) {
-  const { date: attendanceDate } = getIndiaDateParts(now);
+  const { date: attendanceDate } = getIndiaAttendanceTime(now);
   if (!isAutoAbsenceCutoffReached(now)) return null;
 
   const running = completedRuns.get(attendanceDate);
