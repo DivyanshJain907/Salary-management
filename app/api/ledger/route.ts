@@ -5,6 +5,7 @@ import { Advance } from "@/models/Advance";
 import { Attendance } from "@/models/Attendance";
 import { Payment } from "@/models/Payment";
 import { getDatePrefixFilter, getRequestedMonth } from "@/lib/month-filter";
+import { requireAdminSession } from "@/lib/attendance";
 
 export const runtime = "nodejs";
 
@@ -18,6 +19,8 @@ function getCurrentPayrollMonth() {
 }
 
 export async function GET(request: Request) {
+  const denied = await requireAdminSession();
+  if (denied) return denied;
   try {
     const { month, valid } = getRequestedMonth(request);
     if (!valid) {

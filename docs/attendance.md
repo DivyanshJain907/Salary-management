@@ -6,6 +6,7 @@ The attendance module is isolated from the existing payroll records and salary c
 
 - `/attendance` is an admin-only configuration, employee-access provisioning, and verification-review dashboard.
 - `/employee/attendance` provides employee sign-in using the existing employee record `_id` and an admin-provisioned password.
+- Admin pages and administrative API handlers require the payroll session on the server. Employee attendance and login remain separately protected by the employee session.
 - The payroll dashboard's `Attendance & leave` calendar lets an admin edit an existing employee/date status and its reason/note.
 - `AttendanceBranch` stores the configurable branch, geofence, shift, and policy settings.
 - `AttendanceEvent`, `AttendanceVerification`, and `FaceEnrollment` are isolated attendance collections.

@@ -1,12 +1,15 @@
 import { NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Settings } from "@/models/Settings";
+import { requireAdminSession } from "@/lib/attendance";
 
 export const runtime = "nodejs";
 
 const defaults = { key: "company", companyName: "Jain Sales Corporation", adminEmail: "", currency: "INR", payrollDay: 30 };
 
 export async function GET() {
+  const denied = await requireAdminSession();
+  if (denied) return denied;
   try {
     await connectToDatabase();
     const settings = await Settings.findOneAndUpdate({ key: "company" }, { $setOnInsert: defaults }, { upsert: true, new: true }).lean();
@@ -18,6 +21,8 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
+  const denied = await requireAdminSession();
+  if (denied) return denied;
   try {
     const body = await request.json();
     const companyName = typeof body.companyName === "string" ? body.companyName.trim() : "";

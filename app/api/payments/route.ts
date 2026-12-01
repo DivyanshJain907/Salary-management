@@ -3,10 +3,13 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { getDatePrefixFilter, getRequestedMonth } from "@/lib/month-filter";
 import { Employee } from "@/models/Employee";
 import { Payment } from "@/models/Payment";
+import { requireAdminSession } from "@/lib/attendance";
 
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
+  const denied = await requireAdminSession();
+  if (denied) return denied;
   const { month, valid } = getRequestedMonth(request);
   if (!valid) return NextResponse.json({ error: "Month must use the YYYY-MM format" }, { status: 400 });
   try {
@@ -22,6 +25,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const denied = await requireAdminSession();
+  if (denied) return denied;
   try {
     const body = await request.json();
     const employeeName = typeof body.employeeName === "string" ? body.employeeName.trim() : "";

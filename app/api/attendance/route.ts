@@ -9,6 +9,8 @@ import { requireAdminSession } from "@/lib/attendance";
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
+  const denied = await requireAdminSession();
+  if (denied) return denied;
   const { month, valid } = getRequestedMonth(request);
   if (!valid) return NextResponse.json({ error: "Month must use the YYYY-MM format" }, { status: 400 });
   try {

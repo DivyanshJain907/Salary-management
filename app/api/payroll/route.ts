@@ -5,6 +5,7 @@ import { Advance } from "@/models/Advance";
 import { Employee } from "@/models/Employee";
 import { Payment } from "@/models/Payment";
 import { PayrollRun } from "@/models/PayrollRun";
+import { requireAdminSession } from "@/lib/attendance";
 
 export const runtime = "nodejs";
 
@@ -12,6 +13,8 @@ const validMonth = /^\d{4}-\d{2}$/;
 const validMethods = ["Bank transfer", "UPI", "Cash"] as const;
 
 export async function POST(request: Request) {
+  const denied = await requireAdminSession();
+  if (denied) return denied;
   let runId: unknown;
   const createdPaymentIds: unknown[] = [];
 

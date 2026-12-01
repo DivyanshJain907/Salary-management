@@ -14,6 +14,8 @@ import { Payment } from "@/models/Payment";
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
+  const denied = await requireAdminSession();
+  if (denied) return denied;
   try {
     await connectToDatabase();
     const query = new URL(request.url).searchParams.get("query")?.trim();
@@ -30,6 +32,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const denied = await requireAdminSession();
+  if (denied) return denied;
   try {
     const body = await request.json();
     const employeeId = typeof body.employeeId === "string" ? body.employeeId.trim().toUpperCase() : "";
@@ -113,6 +117,8 @@ export async function DELETE(request: Request) {
 }
 
 export async function PUT(request: Request) {
+  const denied = await requireAdminSession();
+  if (denied) return denied;
   try {
     const id = new URL(request.url).searchParams.get("id");
     const body = await request.json();
