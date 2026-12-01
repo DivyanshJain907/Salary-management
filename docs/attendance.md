@@ -27,11 +27,12 @@ Employee authentication extends the existing session approach with a role-specif
 
 ## Automatic absence
 
-At 11:59 AM Asia/Kolkata every day, employees without an attendance record for that date are marked `Absent`. Existing manual or verified attendance records are preserved. A verified check-in after the cutoff does not change that day's status from `Absent`.
+At 11:59 AM Asia/Kolkata, employees without an attendance record for that date are marked `Absent`, except on the configured weekly store-closure day. Existing manual or verified attendance records are preserved. A verified check-in after the cutoff does not change that day's status from `Absent`.
 
 - A local/self-hosted Node.js server runs the scheduler through Next.js instrumentation while the server is running. An employee profile request after the cutoff also triggers an idempotent backfill for that date.
 - Vercel deployments use the daily cron in `vercel.json` (06:29 UTC = 11:59 AM IST). Set a strong `CRON_SECRET` environment variable in the deployment; the scheduled endpoint rejects requests without its matching bearer token.
-- This runs on all calendar days. Names shared by multiple employee records are skipped because the legacy attendance record key is employee name plus date; the scheduler reports the number skipped without logging employee names.
+- Configure the weekly store-closure weekday in `/attendance` under **Branch and shift**. Until configured, automatic absence processing continues every calendar day. On the selected weekday, it creates no automatic `Absent` records.
+- Names shared by multiple employee records are skipped because the legacy attendance record key is employee name plus date; the scheduler reports the number skipped without logging employee names.
 - The employee attendance page refreshes its history after the daily cutoff. Payroll deduction formulas are unchanged.
 
 ## Model and image-retention policy

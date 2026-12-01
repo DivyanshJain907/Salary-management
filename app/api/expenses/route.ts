@@ -1,13 +1,18 @@
 import { NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
+import { getDatePrefixFilter, getRequestedMonth } from "@/lib/month-filter";
 import { Expense } from "@/models/Expense";
 
 export const runtime = "nodejs";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const { month, valid } = getRequestedMonth(request);
+  if (!valid) return NextResponse.json({ error: "Month must use the YYYY-MM format" }, { status: 400 });
   try {
     await connectToDatabase();
-    const expenses = await Expense.find().sort({ date: -1, createdAt: -1 }).limit(100).lean();
+    const query = Expense.find(month ? getDatePrefixFilter(month) : {}).sort({ date: -1, createdAt: -1 });
+    if (!month) query.limit(100);
+    const expenses = await query.lean();
     return NextResponse.json(expenses);
   } catch (error) {
     console.error("Failed to load expenses", error);

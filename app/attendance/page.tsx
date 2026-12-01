@@ -9,6 +9,7 @@ type Branch = {
   _id?: string;
   name: string;
   timezone: string;
+  weeklyOffDay: string | null;
   latitude: number | null;
   longitude: number | null;
   radiusMeters: number;
@@ -47,6 +48,7 @@ type Enrollment = {
 const emptyBranch: Branch = {
   name: "Main branch",
   timezone: "Asia/Kolkata",
+  weeklyOffDay: null,
   latitude: null,
   longitude: null,
   radiusMeters: 50,
@@ -346,6 +348,7 @@ export default function AttendancePage() {
               <label className="text-xs font-semibold text-neutral-600">Longitude<input type="number" step="any" value={branch.longitude ?? ""} onChange={(event) => setBranch({ ...branch, longitude: event.target.value === "" ? null : Number(event.target.value) })} className="mt-1.5 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm font-normal text-neutral-900 outline-none transition placeholder:text-neutral-400 focus:border-neutral-700 focus:ring-2 focus:ring-neutral-200 disabled:cursor-not-allowed disabled:bg-neutral-100 disabled:opacity-70" placeholder="Required to enable GPS" /></label>
               <label className="text-xs font-semibold text-neutral-600">Radius (metres)<input type="number" min="1" value={branch.radiusMeters} onChange={(event) => setBranch({ ...branch, radiusMeters: Number(event.target.value) })} className="mt-1.5 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm font-normal text-neutral-900 outline-none transition placeholder:text-neutral-400 focus:border-neutral-700 focus:ring-2 focus:ring-neutral-200 disabled:cursor-not-allowed disabled:bg-neutral-100 disabled:opacity-70" /></label>
               <label className="text-xs font-semibold text-neutral-600">Timezone<input value={branch.timezone} onChange={(event) => setBranch({ ...branch, timezone: event.target.value })} className="mt-1.5 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm font-normal text-neutral-900 outline-none transition placeholder:text-neutral-400 focus:border-neutral-700 focus:ring-2 focus:ring-neutral-200 disabled:cursor-not-allowed disabled:bg-neutral-100 disabled:opacity-70" /></label>
+              <label className="text-xs font-semibold text-neutral-600">Weekly store closure<select value={branch.weeklyOffDay || ""} onChange={(event) => setBranch({ ...branch, weeklyOffDay: event.target.value || null })} className="mt-1.5 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm font-normal text-neutral-900 outline-none transition focus:border-neutral-700 focus:ring-2 focus:ring-neutral-200 disabled:cursor-not-allowed disabled:bg-neutral-100 disabled:opacity-70"><option value="">Not configured</option>{["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((day) => <option key={day} value={day}>{day}</option>)}</select><span className="mt-1 block text-xs font-normal text-neutral-500">The automatic absence job skips this weekday.</span></label>
               <div className="sm:col-span-2">
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-3"><p className="text-xs font-semibold text-neutral-600">Branch location</p><button type="button" onClick={useCurrentLocation} disabled={locationLoading} className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-100 disabled:opacity-60"><Navigation size={14} />{locationLoading ? "Getting location..." : "Use my location"}</button></div>
                 <iframe title="Google Map branch location" src={mapUrl} className="h-52 w-full rounded-xl border border-neutral-300 bg-neutral-100 sm:h-56" loading="lazy" referrerPolicy="no-referrer-when-downgrade" />

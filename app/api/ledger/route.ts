@@ -4,24 +4,34 @@ import { Employee } from "@/models/Employee";
 import { Advance } from "@/models/Advance";
 import { Attendance } from "@/models/Attendance";
 import { Payment } from "@/models/Payment";
+import { getDatePrefixFilter, getRequestedMonth } from "@/lib/month-filter";
 
 export const runtime = "nodejs";
 
-export async function GET() {
+function getCurrentPayrollMonth() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(new Date());
+  return `${parts.find((part) => part.type === "year")?.value}-${parts.find((part) => part.type === "month")?.value}`;
+}
+
+export async function GET(request: Request) {
   try {
+    const { month, valid } = getRequestedMonth(request);
+    if (!valid) {
+      return NextResponse.json({ error: "Month must use the YYYY-MM format" }, { status: 400 });
+    }
+    const payrollMonth = month || getCurrentPayrollMonth();
+
     await connectToDatabase();
     const [employees, advances, payments, attendance] = await Promise.all([
       Employee.find().select("name salary totalLeaveAllowance").lean(),
-      Advance.find().select("employeeName amount date purpose method status").sort({ date: -1 }).lean(),
-      Payment.find().select("employeeName amount date method status").sort({ date: -1 }).lean(),
-      Attendance.find().select("employeeName date status").lean(),
+      Advance.find(getDatePrefixFilter(payrollMonth)).select("employeeName amount date purpose method status").sort({ date: -1 }).lean(),
+      Payment.find(getDatePrefixFilter(payrollMonth)).select("employeeName amount date method status").sort({ date: -1 }).lean(),
+      Attendance.find(getDatePrefixFilter(payrollMonth)).select("employeeName date status").lean(),
     ]);
-    const payrollMonthParts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Kolkata",
-      year: "numeric",
-      month: "2-digit",
-    }).formatToParts(new Date());
-    const payrollMonth = `${payrollMonthParts.find((part) => part.type === "year")?.value}-${payrollMonthParts.find((part) => part.type === "month")?.value}`;
 
     const names = new Set([
       ...employees.map((employee) => employee.name),
@@ -37,6 +47,9 @@ export async function GET() {
       const leaveDays = monthAttendance.filter((item) => ["Leave", "Absent"].includes(item.status)).length;
       const unpaidLeaveDays = Math.max(leaveDays - (employee?.totalLeaveAllowance || 0), 0);
       const leaveDeduction = unpaidLeaveDays * ((employee?.salary || 0) / 26);
+      const netSalary = Math.max((employee?.salary || 0) - leaveDeduction, 0);
+      const totalAdvances = employeeAdvances.reduce((total, item) => total + item.amount, 0);
+      const totalPayments = employeePayments.reduce((total, item) => total + item.amount, 0);
       return {
         employeeName: name,
         salary: employee?.salary || 0,
@@ -47,15 +60,10 @@ export async function GET() {
         leaveDays,
         unpaidLeaveDays,
         leaveDeduction,
-        netSalary: Math.max((employee?.salary || 0) - leaveDeduction, 0),
-        totalAdvances: employeeAdvances.reduce((total, item) => total + item.amount, 0),
-        totalPayments: employeePayments.reduce((total, item) => total + item.amount, 0),
-        remainingSalary: Math.max(
-          Math.max((employee?.salary || 0) - leaveDeduction, 0)
-            - employeeAdvances.reduce((total, item) => total + item.amount, 0)
-            - employeePayments.reduce((total, item) => total + item.amount, 0),
-          0,
-        ),
+        netSalary,
+        totalAdvances,
+        totalPayments,
+        remainingSalary: Math.max(netSalary - totalAdvances - totalPayments, 0),
         transactions: [
           ...employeeAdvances.map((item) => ({ type: "Advance", amount: item.amount, date: item.date, description: `${item.purpose} (${item.method || "Cash"})`, status: item.status })),
           ...employeePayments.map((item) => ({ type: "Payment", amount: item.amount, date: item.date, description: item.method, status: item.status })),

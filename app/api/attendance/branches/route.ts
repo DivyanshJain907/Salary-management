@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
-import { AttendanceBranch } from "@/models/AttendanceBranch";
+import { AttendanceBranch, weeklyOffDays } from "@/models/AttendanceBranch";
 import { requireAdminSession, validCoordinate } from "@/lib/attendance";
 import { Types } from "mongoose";
 
@@ -9,6 +9,7 @@ export const runtime = "nodejs";
 const defaultBranch = {
   name: "Main branch",
   timezone: "Asia/Kolkata",
+  weeklyOffDay: null,
   latitude: null,
   longitude: null,
   radiusMeters: 50,
@@ -40,6 +41,7 @@ export async function PUT(request: Request) {
     const body = await request.json();
     const name = typeof body.name === "string" ? body.name.trim() : "";
     const timezone = typeof body.timezone === "string" ? body.timezone.trim() : "";
+    const weeklyOffDay = body.weeklyOffDay === null || body.weeklyOffDay === "" ? null : body.weeklyOffDay;
     const latitude = body.latitude === null || body.latitude === "" ? null : Number(body.latitude);
     const longitude = body.longitude === null || body.longitude === "" ? null : Number(body.longitude);
     const radiusMeters = Number(body.radiusMeters);
@@ -48,7 +50,7 @@ export async function PUT(request: Request) {
     const gracePeriodMinutes = body.gracePeriodMinutes === null || body.gracePeriodMinutes === "" ? null : Number(body.gracePeriodMinutes);
     const halfDayAfterMinutes = body.halfDayAfterMinutes === null || body.halfDayAfterMinutes === "" ? null : Number(body.halfDayAfterMinutes);
 
-    if (!name || !timezone || (latitude !== null && !validCoordinate(latitude, -90, 90)) || (longitude !== null && !validCoordinate(longitude, -180, 180)) || (latitude === null) !== (longitude === null) || !Number.isFinite(radiusMeters) || radiusMeters <= 0 || !/^\d{2}:\d{2}$/.test(shiftStart) || !/^\d{2}:\d{2}$/.test(shiftEnd) || (gracePeriodMinutes !== null && (!Number.isInteger(gracePeriodMinutes) || gracePeriodMinutes < 0)) || (halfDayAfterMinutes !== null && (!Number.isInteger(halfDayAfterMinutes) || halfDayAfterMinutes < 0))) {
+    if (!name || !timezone || (weeklyOffDay !== null && !weeklyOffDays.some((day) => day === weeklyOffDay)) || (latitude !== null && !validCoordinate(latitude, -90, 90)) || (longitude !== null && !validCoordinate(longitude, -180, 180)) || (latitude === null) !== (longitude === null) || !Number.isFinite(radiusMeters) || radiusMeters <= 0 || !/^\d{2}:\d{2}$/.test(shiftStart) || !/^\d{2}:\d{2}$/.test(shiftEnd) || (gracePeriodMinutes !== null && (!Number.isInteger(gracePeriodMinutes) || gracePeriodMinutes < 0)) || (halfDayAfterMinutes !== null && (!Number.isInteger(halfDayAfterMinutes) || halfDayAfterMinutes < 0))) {
       return NextResponse.json({ error: "Enter valid branch, coordinate, radius, shift, and policy values" }, { status: 400 });
     }
 
@@ -56,7 +58,7 @@ export async function PUT(request: Request) {
     const branchId = typeof body._id === "string" && Types.ObjectId.isValid(body._id) ? body._id : null;
     const branch = await AttendanceBranch.findOneAndUpdate(
       branchId ? { _id: branchId } : {},
-      { name, timezone, latitude, longitude, radiusMeters, shiftStart, shiftEnd, gracePeriodMinutes, halfDayAfterMinutes, checkoutLivenessRequired: body.checkoutLivenessRequired === true, enabled: body.enabled !== false },
+      { name, timezone, weeklyOffDay, latitude, longitude, radiusMeters, shiftStart, shiftEnd, gracePeriodMinutes, halfDayAfterMinutes, checkoutLivenessRequired: body.checkoutLivenessRequired === true, enabled: body.enabled !== false },
       { upsert: true, new: true, runValidators: true },
     ).lean();
     return NextResponse.json(branch);

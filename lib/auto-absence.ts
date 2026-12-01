@@ -1,4 +1,5 @@
 import { connectToDatabase } from "@/lib/mongodb";
+import { AttendanceBranch } from "@/models/AttendanceBranch";
 import { Attendance } from "@/models/Attendance";
 import { Employee } from "@/models/Employee";
 
@@ -7,6 +8,7 @@ type AutoAbsenceResult = {
   markedAbsent: number;
   alreadyRecorded: number;
   skippedDuplicateNames: number;
+  skippedWeeklyOff: boolean;
 };
 
 const completedRuns = new Map<string, Promise<AutoAbsenceResult>>();
@@ -42,8 +44,23 @@ function isDuplicateKeyError(error: unknown) {
   return typeof error === "object" && error !== null && "code" in error && error.code === 11000;
 }
 
-async function createMissingAbsences(attendanceDate: string): Promise<AutoAbsenceResult> {
+async function createMissingAbsences(attendanceDate: string, now: Date): Promise<AutoAbsenceResult> {
   await connectToDatabase();
+  const branch = await AttendanceBranch.findOne().select("weeklyOffDay").lean<{ weeklyOffDay?: string | null } | null>();
+  const weekday = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata",
+    weekday: "long",
+  }).format(now);
+  if (branch?.weeklyOffDay === weekday) {
+    return {
+      attendanceDate,
+      markedAbsent: 0,
+      alreadyRecorded: 0,
+      skippedDuplicateNames: 0,
+      skippedWeeklyOff: true,
+    };
+  }
+
   const employees = await Employee.find().select("name").lean<Array<{ name: string }>>();
   const nameCounts = new Map<string, number>();
   for (const employee of employees) {
@@ -76,7 +93,7 @@ async function createMissingAbsences(attendanceDate: string): Promise<AutoAbsenc
     }
   }
 
-  return { attendanceDate, markedAbsent, alreadyRecorded, skippedDuplicateNames };
+  return { attendanceDate, markedAbsent, alreadyRecorded, skippedDuplicateNames, skippedWeeklyOff: false };
 }
 
 export async function ensureMissingEmployeesAreAbsent(now = new Date()) {
@@ -86,7 +103,7 @@ export async function ensureMissingEmployeesAreAbsent(now = new Date()) {
   const running = completedRuns.get(attendanceDate);
   if (running) return running;
 
-  const run = createMissingAbsences(attendanceDate);
+  const run = createMissingAbsences(attendanceDate, now);
   completedRuns.set(attendanceDate, run);
   try {
     return await run;
