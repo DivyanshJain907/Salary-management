@@ -315,6 +315,20 @@ export default function EmployeeAttendancePage() {
     setEmployeeMessage("Signed out. Sign in again when you are ready.");
   };
 
+  const currentAttendanceDate = getIndiaAttendanceTime().date;
+  const [calendarYearText, calendarMonthText] = currentAttendanceDate.split("-");
+  const calendarYear = Number(calendarYearText);
+  const calendarMonthIndex = Number(calendarMonthText) - 1;
+  const calendarMonthStart = new Date(Date.UTC(calendarYear, calendarMonthIndex, 1));
+  const calendarWeekdayOffset = calendarMonthStart.getUTCDay();
+  const calendarDaysInMonth = new Date(Date.UTC(calendarYear, calendarMonthIndex + 1, 0)).getUTCDate();
+  const calendarMonthLabel = new Intl.DateTimeFormat("en-IN", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(calendarMonthStart);
+  const attendanceByDate = new Map(attendanceHistory.map((record) => [record.date, record]));
+
   return (
     <main className="min-h-[100dvh] bg-slate-50 px-3 py-4 text-slate-900 sm:px-6 sm:py-6">
       <div className="mx-auto max-w-lg">
@@ -363,17 +377,49 @@ export default function EmployeeAttendancePage() {
           {cutoffReached && <p className="mt-3 text-center text-sm text-slate-500">Attendance closes at 11:59 AM IST. Contact an administrator for corrections.</p>}
         </section>
         {authenticated && <section className="mt-4 rounded-xl border bg-white p-5 shadow-sm">
-          <h2 className="font-semibold">My attendance this month</h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-semibold">My attendance this month</h2>
+            <span className="text-sm font-medium text-slate-500">{calendarMonthLabel}</span>
+          </div>
           {!attendanceHistoryAvailable
             ? <p className="mt-3 text-sm text-slate-500">Attendance history is unavailable because this employee name is shared by multiple accounts. Ask an administrator to review the employee records.</p>
-            : attendanceHistory.length === 0
-              ? <p className="mt-3 text-sm text-slate-500">No attendance records for this month yet.</p>
-              : <ul className="mt-3 divide-y">
-                {attendanceHistory.map((record) => <li key={record.date} className="flex items-start justify-between gap-3 py-3">
-                  <div><p className="text-sm font-medium">{new Date(`${record.date}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })}</p>{record.note && <p className="mt-1 text-xs text-slate-500">{record.note}</p>}</div>
-                  <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${record.status === "Present" ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}`}>{record.status === "Present" ? "Present" : "Absent"}</span>
-                </li>)}
-              </ul>}
+            : <>
+              <div className="mt-4 grid grid-cols-7 gap-1.5 text-center sm:gap-2">
+                {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((weekday) => <div key={weekday} className="pb-1 text-xs font-semibold text-slate-500">{weekday}</div>)}
+                {Array.from({ length: calendarWeekdayOffset }, (_, index) => <div key={`empty-${index}`} aria-hidden="true" />)}
+                {Array.from({ length: calendarDaysInMonth }, (_, index) => {
+                  const day = index + 1;
+                  const date = `${calendarYearText}-${calendarMonthText}-${String(day).padStart(2, "0")}`;
+                  const record = attendanceByDate.get(date);
+                  const isToday = date === currentAttendanceDate;
+                  const present = record?.status === "Present";
+                  return <div
+                    key={date}
+                    aria-label={`${date}: ${record?.status || "No record"}`}
+                    title={record?.note || undefined}
+                    className={`flex min-h-20 min-w-0 flex-col items-center rounded-lg border p-1 text-center sm:min-h-24 sm:p-2 ${
+                      present
+                        ? "border-emerald-200 bg-emerald-50"
+                        : record
+                          ? "border-rose-200 bg-rose-50"
+                          : "border-slate-100 bg-slate-50"
+                    } ${isToday ? "ring-2 ring-blue-500 ring-offset-1" : ""}`}
+                  >
+                    <span className={`text-xs font-semibold ${isToday ? "text-blue-700" : "text-slate-700"}`}>{day}</span>
+                    {record
+                      ? <span className={`mt-1 text-[10px] font-semibold leading-tight sm:text-xs ${present ? "text-emerald-800" : "text-rose-800"}`}>{present ? "Present" : "Absent"}</span>
+                      : <span className="mt-1 text-[10px] text-slate-300">—</span>}
+                    {record?.note && <span className="mt-1 w-full truncate text-[9px] leading-tight text-slate-500">{record.note}</span>}
+                  </div>;
+                })}
+              </div>
+              {attendanceHistory.length === 0 && <p className="mt-3 text-center text-sm text-slate-500">No attendance records for this month yet.</p>}
+              <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 border-t pt-3 text-xs text-slate-600">
+                <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-200" />Present</span>
+                <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-rose-200" />Absent</span>
+                <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-slate-200" />No record</span>
+              </div>
+            </>}
         </section>}
       </div>
     </main>
