@@ -855,6 +855,10 @@ export default function Home() {
       return;
     }
     setLoginPassword("");
+    if (new URLSearchParams(window.location.search).get("next") === "attendance") {
+      window.location.replace("/attendance");
+      return;
+    }
     setAuthenticated(true);
   };
   const sectionDetails: Record<string, { description: string; action: string }> = {

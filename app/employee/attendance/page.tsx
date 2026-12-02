@@ -71,13 +71,15 @@ export default function EmployeeAttendancePage() {
     if (!authenticated) return;
     let displayedDate = getIndiaAttendanceTime().date;
     let refreshedAfterCutoffDate = "";
+    let lastStatusRefresh = Date.now();
     let refreshing = false;
-    const refreshAfterCutoff = async () => {
+    const refreshAttendanceStatus = async () => {
       const { date, hour, minute } = getIndiaAttendanceTime();
       const cutoffReached = hour > 11 || (hour === 11 && minute >= 59);
       const dayChanged = date !== displayedDate;
       const cutoffRefreshDue = cutoffReached && refreshedAfterCutoffDate !== date;
-      if ((!dayChanged && !cutoffRefreshDue) || refreshing) return;
+      const periodicRefreshDue = Date.now() - lastStatusRefresh >= 30_000;
+      if ((!dayChanged && !cutoffRefreshDue && !periodicRefreshDue) || refreshing) return;
       refreshing = true;
       try {
         const response = await fetch("/api/attendance/employee");
@@ -88,6 +90,7 @@ export default function EmployeeAttendancePage() {
         setCanCheckIn(result.canCheckIn !== false);
         setCanCheckOut(result.canCheckOut === true);
         displayedDate = date;
+        lastStatusRefresh = Date.now();
         if (cutoffReached) refreshedAfterCutoffDate = date;
       } finally {
         refreshing = false;
@@ -95,7 +98,7 @@ export default function EmployeeAttendancePage() {
     };
     const timer = window.setInterval(() => {
       setCutoffReached(isAttendanceCutoffReached());
-      void refreshAfterCutoff().catch(() => setEmployeeMessage("Unable to refresh today's attendance status."));
+      void refreshAttendanceStatus().catch(() => setEmployeeMessage("Unable to refresh today's attendance status."));
     }, 30_000);
     return () => window.clearInterval(timer);
   }, [authenticated]);

@@ -24,13 +24,26 @@ type Branch = {
 type Verification = {
   _id: string;
   employeeId: string;
+  employeeName?: string;
   eventType: string;
   status: string;
-  provider: string;
-  faceMatchStatus: string;
-  livenessStatus: string;
-  reason: string;
+  provider?: string;
+  faceMatchStatus?: string;
+  livenessStatus?: string;
+  reason?: string;
   createdAt: string;
+};
+
+type AttendanceEventRecord = {
+  _id: string;
+  employeeId: string;
+  employeeName?: string;
+  eventType: string;
+  status: string;
+  occurredAt: string;
+  verificationId?: string | null;
+  failureReason?: string;
+  locationStatus: string;
 };
 
 type Employee = { _id: string; employeeId?: string; name: string; role: string };
@@ -89,22 +102,50 @@ export default function AttendancePage() {
     setLoading(true);
     setError("");
     try {
-      const [branchResponse, verificationResponse, employeesResponse, enrollmentResponse] = await Promise.all([
+      const [branchResponse, verificationResponse, eventsResponse, employeesResponse, enrollmentResponse] = await Promise.all([
         fetch("/api/attendance/branches"),
         fetch("/api/attendance/verifications"),
+        fetch("/api/attendance/events"),
         fetch("/api/employees"),
         fetch("/api/attendance/enrollment"),
       ]);
       const branchResult = await branchResponse.json();
       const verificationResult = await verificationResponse.json();
+      const eventsResult = await eventsResponse.json();
       const employeesResult = await employeesResponse.json();
       const enrollmentResult = await enrollmentResponse.json();
       if (!branchResponse.ok) throw new Error(branchResult.error || "Unable to load branch settings");
       if (!verificationResponse.ok) throw new Error(verificationResult.error || "Unable to load verification attempts");
+      if (!eventsResponse.ok) throw new Error(eventsResult.error || "Unable to load attendance events");
+      const verificationById = new Map<string, Verification>(
+        (verificationResult as Verification[]).map((verification) => [verification._id, verification]),
+      );
+      const linkedVerificationIds = new Set<string>();
+      const attendanceAttempts: Verification[] = (eventsResult as AttendanceEventRecord[]).map((event) => {
+        const verificationId = event.verificationId ? String(event.verificationId) : "";
+        const verification = verificationById.get(verificationId);
+        if (verification) linkedVerificationIds.add(verificationId);
+        return {
+          _id: event._id,
+          employeeId: event.employeeId,
+          employeeName: event.employeeName,
+          eventType: event.eventType,
+          status: event.status,
+          provider: verification?.provider || (event.locationStatus !== "verified" ? "backend-gps" : undefined),
+          faceMatchStatus: verification?.faceMatchStatus || "not_run",
+          livenessStatus: verification?.livenessStatus || "not_run",
+          reason: verification?.reason || event.failureReason || "",
+          createdAt: event.occurredAt,
+        };
+      });
+      for (const verification of verificationResult as Verification[]) {
+        if (!linkedVerificationIds.has(verification._id)) attendanceAttempts.push(verification);
+      }
+      attendanceAttempts.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
       setBranch({ ...emptyBranch, ...branchResult });
       setBranchBeforeEdit({ ...emptyBranch, ...branchResult });
       setEditingBranch(!branchResult._id);
-      setVerifications(verificationResult);
+      setVerifications(attendanceAttempts);
       setEmployees(employeesResponse.ok ? employeesResult : []);
       setEnrollments(enrollmentResponse.ok ? enrollmentResult : []);
     } catch (caught) {
@@ -390,7 +431,7 @@ export default function AttendancePage() {
 
           <section className="rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6">
             <div className="mb-5 flex items-start gap-3 border-b border-neutral-200 pb-4"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-neutral-800"><ShieldCheck size={19} /></div><div><h2 className="text-base font-semibold text-neutral-900">Verification review</h2><p className="mt-1 text-xs leading-5 text-neutral-500">Review recent face verification outcomes and exceptions.</p></div></div>
-            {verifications.length === 0 ? <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 px-5 py-10 text-center"><div className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-500"><ShieldCheck size={20} /></div><p className="mt-4 text-sm font-semibold text-neutral-800">No verification activity yet</p><p className="mt-1 text-xs text-neutral-500">New employee attendance checks will appear here.</p></div> : <><div className="overflow-x-auto"><table className="w-full min-w-[440px] text-left text-sm"><thead><tr className="border-b border-neutral-200 text-[10px] font-semibold uppercase tracking-[0.14em] text-neutral-500"><th className="pb-3 pr-3">Employee</th><th className="pb-3 pr-3">Event</th><th className="pb-3 pr-3">Status</th><th className="pb-3">Created</th></tr></thead><tbody>{visibleVerifications.map((item) => { const employee = employees.find((entry) => entry._id === item.employeeId); return <tr key={item._id} className="border-b border-neutral-100 last:border-0"><td className="py-4 pr-3"><p className="font-semibold text-neutral-800">{employee?.name || "Unknown employee"}</p><p className="mt-1 text-xs text-neutral-500">{employee?.employeeId || item.employeeId}</p></td><td className="py-4 pr-3 capitalize text-neutral-700">{item.eventType.replace("_", " ")}</td><td className="py-4 pr-3"><span className="inline-flex items-center gap-1.5 rounded-md bg-neutral-100 px-2 py-1 text-xs font-medium text-neutral-700">{item.status === "verified" ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}{item.status.replace("_", " ")}</span></td><td className="py-4 text-xs text-neutral-500">{new Date(item.createdAt).toLocaleString("en-IN")}</td></tr>; })}</tbody></table></div>{verifications.length > 3 && <div className="mt-4 flex justify-center border-t border-neutral-200 pt-4"><button type="button" aria-expanded={showAllVerificationRecords} onClick={() => setShowAllVerificationRecords((current) => !current)} className="rounded-lg border border-neutral-300 bg-white px-4 py-2 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-100">{showAllVerificationRecords ? "Show less" : `View more (${verifications.length - 3})`}</button></div>}</>}
+            {verifications.length === 0 ? <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 px-5 py-10 text-center"><div className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-500"><ShieldCheck size={20} /></div><p className="mt-4 text-sm font-semibold text-neutral-800">No verification activity yet</p><p className="mt-1 text-xs text-neutral-500">New employee attendance checks will appear here.</p></div> : <><div className="overflow-x-auto"><table className="w-full min-w-[440px] text-left text-sm"><thead><tr className="border-b border-neutral-200 text-[10px] font-semibold uppercase tracking-[0.14em] text-neutral-500"><th className="pb-3 pr-3">Employee</th><th className="pb-3 pr-3">Event</th><th className="pb-3 pr-3">Status</th><th className="pb-3">Created</th></tr></thead><tbody>{visibleVerifications.map((item) => { const employee = employees.find((entry) => entry._id === item.employeeId); return <tr key={item._id} className="border-b border-neutral-100 last:border-0"><td className="py-4 pr-3"><p className="font-semibold text-neutral-800">{employee?.name || item.employeeName || "Employee record unavailable"}</p><p className="mt-1 text-xs text-neutral-500">{employee?.employeeId || item.employeeId}</p></td><td className="py-4 pr-3 capitalize text-neutral-700">{item.eventType.replace("_", " ")}</td><td className="py-4 pr-3"><span className="inline-flex items-center gap-1.5 rounded-md bg-neutral-100 px-2 py-1 text-xs font-medium text-neutral-700">{item.status === "verified" ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}{item.status.replace("_", " ")}</span>{item.reason && <p className="mt-1 max-w-48 text-xs text-neutral-500">{item.reason}</p>}</td><td className="py-4 text-xs text-neutral-500">{new Date(item.createdAt).toLocaleString("en-IN")}</td></tr>; })}</tbody></table></div>{verifications.length > 3 && <div className="mt-4 flex justify-center border-t border-neutral-200 pt-4"><button type="button" aria-expanded={showAllVerificationRecords} onClick={() => setShowAllVerificationRecords((current) => !current)} className="rounded-lg border border-neutral-300 bg-white px-4 py-2 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-100">{showAllVerificationRecords ? "Show less" : `View more (${verifications.length - 3})`}</button></div>}</>}
           </section>
         </div>
 

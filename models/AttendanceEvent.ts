@@ -3,6 +3,7 @@ import { model, models, Schema } from "mongoose";
 const attendanceEventSchema = new Schema(
   {
     employeeId: { type: String, required: true, trim: true, index: true },
+    employeeName: { type: String, trim: true, default: "" },
     branchId: { type: Schema.Types.ObjectId, ref: "AttendanceBranch", required: true },
     eventType: { type: String, enum: ["check_in", "check_out"], required: true },
     status: { type: String, enum: ["verified", "failed", "inconclusive", "manual_review", "service_unavailable"], required: true },

@@ -42,6 +42,13 @@ export async function GET() {
       occurredAt: { $gte: attendanceDayStart },
     }).sort({ occurredAt: -1 }).select("eventType").lean<{ eventType: string } | null>(),
   ]);
+  const adminMarkedPresent = attendanceHistoryAvailable && employee
+    ? Boolean(await Attendance.exists({
+      employeeName: employee.name,
+      date: attendanceDate,
+      status: "Present",
+    }))
+    : false;
   const attendanceHistory = attendanceHistoryAvailable && employee
     ? await Attendance.find({
       employeeName: employee.name,
@@ -53,8 +60,10 @@ export async function GET() {
     employee,
     branch,
     events,
-    canCheckIn: !latestVerifiedAttendanceEvent,
-    canCheckOut: latestVerifiedAttendanceEvent?.eventType === "check_in",
+    canCheckIn: !latestVerifiedAttendanceEvent && !adminMarkedPresent,
+    canCheckOut: latestVerifiedAttendanceEvent
+      ? latestVerifiedAttendanceEvent.eventType === "check_in"
+      : adminMarkedPresent,
     attendanceHistoryAvailable,
     attendanceHistory: attendanceHistory.map((record) => ({
       ...record,
@@ -74,20 +83,36 @@ export async function POST(request: Request) {
   }
   try {
     await connectToDatabase();
+    const employee = await Employee.findById(employeeId)
+      .select("name phone whatsappOptIn")
+      .lean<{ name: string; phone?: string; whatsappOptIn?: boolean } | null>();
+    if (!employee) return NextResponse.json({ error: "Employee record not found" }, { status: 404 });
     const body = await request.json();
     const eventType = body.eventType === "check_out" ? "check_out" : "check_in";
     const attendanceDate = getIndiaAttendanceTime().date;
     const attendanceDayStart = new Date(`${attendanceDate}T00:00:00+05:30`);
-    const latestVerifiedAttendanceEvent = await AttendanceEvent.findOne({
-      employeeId,
-      eventType: { $in: ["check_in", "check_out"] },
-      status: "verified",
-      occurredAt: { $gte: attendanceDayStart },
-    }).sort({ occurredAt: -1 }).select("eventType").lean<{ eventType: string } | null>();
-    if (eventType === "check_in" && latestVerifiedAttendanceEvent) {
+    const [latestVerifiedAttendanceEvent, uniqueEmployeeName] = await Promise.all([
+      AttendanceEvent.findOne({
+        employeeId,
+        eventType: { $in: ["check_in", "check_out"] },
+        status: "verified",
+        occurredAt: { $gte: attendanceDayStart },
+      }).sort({ occurredAt: -1 }).select("eventType").lean<{ eventType: string } | null>(),
+      Employee.countDocuments({ name: employee.name }).then((count) => count === 1),
+    ]);
+    const adminMarkedPresent = uniqueEmployeeName && await Attendance.exists({
+      employeeName: employee.name,
+      date: attendanceDate,
+      status: "Present",
+    });
+    if (eventType === "check_in" && (latestVerifiedAttendanceEvent || adminMarkedPresent)) {
       return NextResponse.json({ error: "A verified check-in has already been recorded today." }, { status: 409 });
     }
-    if (eventType === "check_out" && latestVerifiedAttendanceEvent?.eventType !== "check_in") {
+    if (eventType === "check_out" && (
+      latestVerifiedAttendanceEvent
+        ? latestVerifiedAttendanceEvent.eventType !== "check_in"
+        : !adminMarkedPresent
+    )) {
       return NextResponse.json({ error: "A verified check-in is required before checking out." }, { status: 409 });
     }
     const latitude = typeof body.latitude === "number" ? body.latitude : NaN;
@@ -141,6 +166,7 @@ export async function POST(request: Request) {
       });
       await AttendanceEvent.create({
         employeeId,
+        employeeName: employee.name,
         branchId: branch._id,
         eventType,
         status: "failed",
@@ -170,6 +196,7 @@ export async function POST(request: Request) {
       });
       await AttendanceEvent.create({
         employeeId,
+        employeeName: employee.name,
         branchId: branch._id,
         eventType,
         status: "manual_review",
@@ -225,6 +252,7 @@ export async function POST(request: Request) {
     });
     await AttendanceEvent.create({
       employeeId,
+      employeeName: employee.name,
       branchId: branch._id,
       eventType,
       status: result.status,
@@ -242,9 +270,6 @@ export async function POST(request: Request) {
     let whatsappLink: string | undefined;
     let attendanceRecord: { date: string; status: string; note?: string } | null = null;
     if (eventType === "check_in") {
-      const employee = await Employee.findById(employeeId).select("name phone whatsappOptIn").lean<{ name: string; phone?: string; whatsappOptIn?: boolean }>();
-      if (!employee) return NextResponse.json({ error: "Employee record not found" }, { status: 404 });
-
       const checkedInAt = verifiedAt;
       const checkedInTime = checkedInAt.toLocaleTimeString("en-IN", {
         timeZone: "Asia/Kolkata",
