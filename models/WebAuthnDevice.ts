@@ -31,6 +31,6 @@ webAuthnDeviceSchema.index(
   { employeeId: 1 },
   { unique: true, name: "one_pending_webauthn_device_per_employee", partialFilterExpression: { status: "pending_approval" } },
 );
-webAuthnDeviceSchema.index({ credentialId: 1 }, { unique: true, name: "unique_webauthn_credential_id" });
+webAuthnDeviceSchema.index({ credentialId: 1 }, { unique: true, name: "credentialId_1" });
 
 export const WebAuthnDevice = models.WebAuthnDevice || model("WebAuthnDevice", webAuthnDeviceSchema);
