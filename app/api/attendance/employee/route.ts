@@ -12,7 +12,7 @@ import { WebAuthnDevice } from "@/models/WebAuthnDevice";
 import { haversineDistanceMeters } from "@/lib/attendance";
 import { ensureMissingEmployeesAreAbsent } from "@/lib/auto-absence";
 import { faceVerificationProvider } from "@/lib/attendance-verification";
-import { isAuthenticationResponse, verifyDeviceAuthentication } from "@/lib/webauthn";
+import { isAuthenticationResponse, requireWebAuthnRequestOrigin, verifyDeviceAuthentication } from "@/lib/webauthn";
 import { randomUUID } from "crypto";
 import { Types } from "mongoose";
 import { sendVerifiedAttendanceWhatsapp } from "@/lib/whatsapp";
@@ -90,6 +90,8 @@ export async function POST(request: Request) {
   if (!employeeId) {
     return NextResponse.json({ error: "Employee authentication required" }, { status: 401 });
   }
+  const originError = requireWebAuthnRequestOrigin(request);
+  if (originError) return originError;
   if (isAttendanceCutoffReached()) {
     return NextResponse.json({ error: "Employee attendance closes at 11:59 AM IST. Contact an administrator to update today's attendance." }, { status: 403 });
   }

@@ -4,7 +4,7 @@ import { employeeAuthCookieName, getEmployeeIdFromAuthToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Employee } from "@/models/Employee";
 import { WebAuthnDevice } from "@/models/WebAuthnDevice";
-import { createRegistrationOptions } from "@/lib/webauthn";
+import { createRegistrationOptions, requireWebAuthnRequestOrigin } from "@/lib/webauthn";
 
 export const runtime = "nodejs";
 
@@ -12,6 +12,8 @@ export async function POST(request: Request) {
   const cookieStore = await cookies();
   const employeeId = getEmployeeIdFromAuthToken(cookieStore.get(employeeAuthCookieName)?.value);
   if (!employeeId) return NextResponse.json({ error: "Employee authentication required" }, { status: 401 });
+  const originError = requireWebAuthnRequestOrigin(request);
+  if (originError) return originError;
 
   try {
     await connectToDatabase();

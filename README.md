@@ -24,14 +24,16 @@ The payroll dashboard and administrative APIs require a valid admin password ses
 
 ## Employee passkeys
 
-Employee attendance requires an approved WebAuthn passkey in addition to the existing face and GPS checks. During local development, the relying-party ID and origin are inferred from the request host. Production deployments must configure both values to match the public site exactly:
+Employee attendance requires an approved WebAuthn passkey in addition to the existing face and GPS checks. During local development, the relying-party ID and origin are inferred from the request host. Production deployments must configure both values in the server runtime environment (not client-exposed `NEXT_PUBLIC_*` variables) to match the public site exactly:
 
 ```text
-WEBAUTHN_RP_ID=payroll.example.com
-WEBAUTHN_ORIGIN=https://payroll.example.com
+WEBAUTHN_RP_ID=jscsalary.vercel.app
+WEBAUTHN_ORIGIN=https://jscsalary.vercel.app
 ```
 
-`WEBAUTHN_RP_ID` is a hostname without a scheme or port. `WEBAUTHN_ORIGIN` is the exact HTTPS origin without a path. Passkeys require HTTPS in production; `localhost` is supported for local development. Replacement-device approval uses a MongoDB transaction, so the production MongoDB deployment must support transactions.
+`WEBAUTHN_RP_ID` is a hostname without a scheme or port. `WEBAUTHN_ORIGIN` is the exact HTTPS origin without a path and must match the browser's page origin. Configure the external public origin when deploying behind a reverse proxy, then restart/redeploy the server after changing either value. Production requires HTTPS; `localhost` is supported for local development. The WebAuthn APIs require same-origin browser requests.
+
+The application creates required WebAuthn device uniqueness and challenge-expiry indexes on first use; the MongoDB application user therefore needs permission to create indexes. Replacement-device approval uses a MongoDB transaction, so the production MongoDB deployment must support transactions (replica set or sharded deployment). Verify both requirements in the target database before enabling employee passkeys.
 
 The application limits each employee to one active WebAuthn credential. Some platform passkeys can sync across devices; WebAuthn cannot guarantee that a synced credential is physically present on only one device.
 

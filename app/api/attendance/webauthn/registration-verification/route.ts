@@ -4,7 +4,7 @@ import { Types } from "mongoose";
 import type { RegistrationResponseJSON } from "@simplewebauthn/server";
 import { employeeAuthCookieName, getEmployeeIdFromAuthToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
-import { verifyDeviceRegistration } from "@/lib/webauthn";
+import { requireWebAuthnRequestOrigin, verifyDeviceRegistration } from "@/lib/webauthn";
 
 export const runtime = "nodejs";
 
@@ -35,6 +35,8 @@ export async function POST(request: Request) {
   const cookieStore = await cookies();
   const employeeId = getEmployeeIdFromAuthToken(cookieStore.get(employeeAuthCookieName)?.value);
   if (!employeeId) return NextResponse.json({ error: "Employee authentication required" }, { status: 401 });
+  const originError = requireWebAuthnRequestOrigin(request);
+  if (originError) return originError;
 
   try {
     const body = await request.json();

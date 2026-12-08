@@ -7,6 +7,7 @@ import {
   type AuthenticatorTransportFuture,
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
+import { NextResponse } from "next/server";
 import type { Types } from "mongoose";
 import { WebAuthnChallenge } from "@/models/WebAuthnChallenge";
 import { WebAuthnDevice } from "@/models/WebAuthnDevice";
@@ -17,7 +18,10 @@ let webAuthnIndexesPromise: Promise<void> | null = null;
 
 export async function ensureWebAuthnDeviceIndexes() {
   if (!webAuthnIndexesPromise) {
-    webAuthnIndexesPromise = WebAuthnDevice.createIndexes().then(() => undefined).catch((error: unknown) => {
+    webAuthnIndexesPromise = Promise.all([
+      WebAuthnDevice.createIndexes(),
+      WebAuthnChallenge.createIndexes(),
+    ]).then(() => undefined).catch((error: unknown) => {
       webAuthnIndexesPromise = null;
       throw error;
     });
@@ -66,6 +70,23 @@ export function getWebAuthnConfig(request: Request) {
   }
 
   return { rpID, expectedOrigin, rpName: "Jain Sales Corporation" };
+}
+
+export function requireWebAuthnRequestOrigin(request: Request) {
+  try {
+    const { expectedOrigin } = getWebAuthnConfig(request);
+    if (request.headers.get("origin") === expectedOrigin) return null;
+    return NextResponse.json(
+      { error: "Request origin is not allowed." },
+      { status: 403, headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (error) {
+    console.error("Invalid WebAuthn server configuration", error);
+    return NextResponse.json(
+      { error: "WebAuthn server configuration is invalid." },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
+  }
 }
 
 export async function createRegistrationOptions(employeeId: string, userName: string, request: Request) {

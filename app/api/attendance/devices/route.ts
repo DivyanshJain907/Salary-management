@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import mongoose, { Types } from "mongoose";
 import { requireAdminSession } from "@/lib/attendance";
 import { connectToDatabase } from "@/lib/mongodb";
-import { ensureWebAuthnDeviceIndexes } from "@/lib/webauthn";
+import { ensureWebAuthnDeviceIndexes, requireWebAuthnRequestOrigin } from "@/lib/webauthn";
 import { WebAuthnDevice } from "@/models/WebAuthnDevice";
 
 export const runtime = "nodejs";
@@ -27,6 +27,8 @@ export async function GET() {
 export async function PATCH(request: Request) {
   const denied = await requireAdminSession();
   if (denied) return denied;
+  const originError = requireWebAuthnRequestOrigin(request);
+  if (originError) return originError;
 
   try {
     const body = await request.json();
@@ -85,6 +87,9 @@ export async function PATCH(request: Request) {
     const message = error instanceof Error ? error.message : "Unable to update registered device.";
     const status = message.includes("not found") ? 404 : message.includes("Only ") || message.includes("state changed") ? 409 : 500;
     if (status === 500) console.error("Failed to update registered device", error);
-    return NextResponse.json({ error: message }, { status });
+    return NextResponse.json(
+      { error: status === 500 ? "Unable to update registered device." : message },
+      { status, headers: { "Cache-Control": "no-store" } },
+    );
   }
 }

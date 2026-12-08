@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { employeeAuthCookieName, getEmployeeIdFromAuthToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
-import { createAuthenticationOptions, type AttendanceEventType } from "@/lib/webauthn";
+import { createAuthenticationOptions, requireWebAuthnRequestOrigin, type AttendanceEventType } from "@/lib/webauthn";
 
 export const runtime = "nodejs";
 
@@ -10,6 +10,8 @@ export async function POST(request: Request) {
   const cookieStore = await cookies();
   const employeeId = getEmployeeIdFromAuthToken(cookieStore.get(employeeAuthCookieName)?.value);
   if (!employeeId) return NextResponse.json({ error: "Employee authentication required" }, { status: 401 });
+  const originError = requireWebAuthnRequestOrigin(request);
+  if (originError) return originError;
 
   try {
     const body = await request.json();
