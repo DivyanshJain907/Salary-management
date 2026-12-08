@@ -12,8 +12,6 @@ type AttendanceHistoryRecord = { date: string; status: string; note?: string };
 type WebAuthnDeviceInfo = {
   status: "active" | "pending_approval" | "rejected" | "revoked" | "replaced";
   deviceName: string;
-  credentialDeviceType: "singleDevice" | "multiDevice";
-  credentialBackedUp: boolean;
 };
 
 export default function EmployeeAttendancePage() {
@@ -383,8 +381,6 @@ export default function EmployeeAttendancePage() {
         setWebAuthnDevice({
           status: result.status,
           deviceName: result.deviceName,
-          credentialDeviceType: result.credentialDeviceType,
-          credentialBackedUp: result.credentialBackedUp,
         });
       }
       setHasPendingWebAuthnDevice(result.status === "pending_approval");
@@ -398,6 +394,13 @@ export default function EmployeeAttendancePage() {
     } finally {
       setRegisteringDevice(false);
     }
+  };
+
+  const requestReplacementDevice = async () => {
+    const confirmed = window.confirm(
+      "Request admin approval to register this new device? You may need to wait for approval before using it for attendance.",
+    );
+    if (confirmed) await registerDevice();
   };
 
   const logout = async () => {
@@ -475,22 +478,25 @@ export default function EmployeeAttendancePage() {
           {webAuthnDevice?.status === "active"
             ? <div className="mt-2 text-sm text-slate-600">
               <p>Active passkey: {webAuthnDevice.deviceName}.</p>
-              {webAuthnDevice.credentialDeviceType === "multiDevice" || webAuthnDevice.credentialBackedUp
-                ? <p className="mt-1 text-xs text-amber-700">This passkey may be synced to other devices by your platform account.</p>
-                : null}
               {hasPendingWebAuthnDevice
                 ? <p className="mt-2 text-sm text-amber-700">Your replacement-device request is waiting for admin approval.</p>
-                : <button onClick={registerDevice} disabled={registeringDevice} className="mt-3 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-60">
-                  {registeringDevice ? "Registering..." : "Request replacement device"}
+                : <button onClick={requestReplacementDevice} disabled={registeringDevice} className="mt-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60">
+                  {registeringDevice ? "Registering..." : "Set up my new device"}
                 </button>}
-              <p className="mt-2 text-xs text-slate-500">A replacement requires admin approval. Register it from the new device.</p>
+              <p className="mt-2 text-xs text-slate-500">Use this if you changed or lost your phone. Admin approval is required before the new device can be used.</p>
             </div>
             : webAuthnDevice?.status === "pending_approval"
               ? <p className="mt-2 text-sm text-amber-700">Your device request is waiting for admin approval. Attendance remains available on the current active device, if any.</p>
               : <div className="mt-2 text-sm text-slate-600">
                 <p>{hasWebAuthnDeviceHistory ? "No active passkey is registered. A new device request requires admin approval." : "Register this device to enable attendance with passkey verification."}</p>
-                {!hasPendingWebAuthnDevice && <button onClick={registerDevice} disabled={registeringDevice} className="mt-3 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-60">
-                  {registeringDevice ? "Registering..." : hasWebAuthnDeviceHistory ? "Request replacement device" : "Register this device"}
+                {!hasPendingWebAuthnDevice && <button
+                  onClick={hasWebAuthnDeviceHistory ? requestReplacementDevice : registerDevice}
+                  disabled={registeringDevice}
+                  className={hasWebAuthnDeviceHistory
+                    ? "mt-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60"
+                    : "mt-3 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-60"}
+                >
+                  {registeringDevice ? "Registering..." : hasWebAuthnDeviceHistory ? "Set up my new device" : "Register this device"}
                 </button>}
                 {hasPendingWebAuthnDevice && <p className="mt-2 text-sm text-amber-700">Your device request is waiting for admin approval.</p>}
               </div>}

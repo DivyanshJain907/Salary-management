@@ -93,3 +93,39 @@ export async function PATCH(request: Request) {
     );
   }
 }
+
+export async function DELETE(request: Request) {
+  const denied = await requireAdminSession();
+  if (denied) return denied;
+  const originError = requireWebAuthnRequestOrigin(request);
+  if (originError) return originError;
+
+  try {
+    const body = await request.json();
+    const deviceId = typeof body.deviceId === "string" ? body.deviceId : "";
+    if (!Types.ObjectId.isValid(deviceId)) {
+      return NextResponse.json({ error: "Choose a valid device." }, { status: 400 });
+    }
+
+    await connectToDatabase();
+    const deletedDevice = await WebAuthnDevice.findOneAndDelete({
+      _id: deviceId,
+      status: { $in: ["replaced", "rejected", "revoked"] },
+    }).select("_id").lean();
+    if (!deletedDevice) {
+      const exists = await WebAuthnDevice.exists({ _id: deviceId });
+      return NextResponse.json(
+        { error: exists ? "Only historical devices can be deleted." : "Registered device not found." },
+        { status: exists ? 409 : 404, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    return NextResponse.json({ deleted: true }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    console.error("Failed to delete historical registered device", error);
+    return NextResponse.json(
+      { error: "Unable to delete historical device." },
+      { status: 500, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+}

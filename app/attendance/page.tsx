@@ -344,6 +344,33 @@ export default function AttendancePage() {
     }
   };
 
+  const deleteRegisteredDevice = async (device: RegisteredDevice) => {
+    const employeeName = employees.find((employee) => employee._id === device.employeeId)?.name || device.employeeId;
+    const confirmed = window.confirm(
+      `Permanently delete the historical passkey record for ${employeeName} · ${device.deviceName}? This does not erase the passkey from the employee's device.`,
+    );
+    if (!confirmed) return;
+
+    setMessage("");
+    setError("");
+    setUpdatingDeviceId(device._id);
+    try {
+      const response = await fetch("/api/attendance/devices", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId: device._id }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Unable to delete historical device");
+      setMessage("Historical device record deleted.");
+      await refresh();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to delete historical device");
+    } finally {
+      setUpdatingDeviceId("");
+    }
+  };
+
   const deleteEnrollment = async (item: Enrollment) => {
     const employeeName = employees.find((employee) => employee._id === item.employeeId)?.name || item.employeeId;
     const confirmed = window.confirm(
@@ -500,7 +527,7 @@ export default function AttendancePage() {
         <section className="mt-5 rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6">
           <div className="mb-5 flex items-start gap-3 border-b border-neutral-200 pb-4">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-neutral-800"><Smartphone size={19} /></div>
-            <div><h2 className="text-base font-semibold text-neutral-900">Employee passkey devices</h2><p className="mt-1 text-xs leading-5 text-neutral-500">Approve replacement devices, reject requests, or revoke active credentials.</p></div>
+            <div><h2 className="text-base font-semibold text-neutral-900">Employee passkey devices</h2><p className="mt-1 text-xs leading-5 text-neutral-500">Approve replacement devices, reject requests, revoke active credentials, or delete historical records.</p></div>
           </div>
           {registeredDevices.length === 0
             ? <p className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 px-5 py-8 text-center text-sm text-neutral-500">No passkey devices have been registered.</p>
@@ -518,6 +545,7 @@ export default function AttendancePage() {
                     <button type="button" disabled={updatingDeviceId === device._id} onClick={() => void updateDevice(device._id, "reject")} className="rounded-md border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-700 disabled:opacity-60">Reject</button>
                   </>}
                   {device.status === "active" && <button type="button" disabled={updatingDeviceId === device._id} onClick={() => void updateDevice(device._id, "revoke")} className="rounded-md border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 disabled:opacity-60">Revoke</button>}
+                  {["replaced", "rejected", "revoked"].includes(device.status) && <button type="button" disabled={updatingDeviceId === device._id} onClick={() => void deleteRegisteredDevice(device)} className="rounded-md border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 disabled:opacity-60">{updatingDeviceId === device._id ? "Deleting..." : "Delete"}</button>}
                 </div>
               </div>;
             })}</div>}
