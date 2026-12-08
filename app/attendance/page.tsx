@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, ArrowLeft, CheckCircle2, KeyRound, MapPin, Navigation, Pencil, RefreshCw, Save, ShieldCheck, Upload } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, KeyRound, MapPin, Navigation, Pencil, RefreshCw, Save, ShieldCheck, Smartphone, Upload } from "lucide-react";
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { getFaceDescriptor, getFaceProcessingError } from "@/lib/browser-face";
@@ -30,6 +30,9 @@ type Verification = {
   provider?: string;
   faceMatchStatus?: string;
   livenessStatus?: string;
+  webauthnStatus?: string;
+  webauthnReason?: string;
+  webauthnVerifiedAt?: string | null;
   reason?: string;
   createdAt: string;
 };
@@ -44,6 +47,9 @@ type AttendanceEventRecord = {
   verificationId?: string | null;
   failureReason?: string;
   locationStatus: string;
+  webauthnStatus?: string;
+  webauthnReason?: string;
+  webauthnVerifiedAt?: string | null;
 };
 
 type Employee = { _id: string; employeeId?: string; name: string; role: string };
@@ -56,6 +62,18 @@ type Enrollment = {
   approvedAt: string | null;
   referenceImageMimeType: string;
   referenceImageSize: number;
+};
+
+type RegisteredDevice = {
+  _id: string;
+  employeeId: string;
+  status: "active" | "pending_approval" | "rejected" | "revoked" | "replaced";
+  deviceName: string;
+  credentialDeviceType: "singleDevice" | "multiDevice";
+  credentialBackedUp: boolean;
+  approvedAt: string | null;
+  createdAt: string;
+  lastUsedAt: string | null;
 };
 
 const emptyBranch: Branch = {
@@ -88,6 +106,8 @@ export default function AttendancePage() {
   const [savingCredentials, setSavingCredentials] = useState(false);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
+  const [registeredDevices, setRegisteredDevices] = useState<RegisteredDevice[]>([]);
+  const [updatingDeviceId, setUpdatingDeviceId] = useState("");
   const [enrollmentEmployeeId, setEnrollmentEmployeeId] = useState("");
   const [enrollmentImage, setEnrollmentImage] = useState("");
   const [enrollmentImageName, setEnrollmentImageName] = useState("");
@@ -102,18 +122,20 @@ export default function AttendancePage() {
     setLoading(true);
     setError("");
     try {
-      const [branchResponse, verificationResponse, eventsResponse, employeesResponse, enrollmentResponse] = await Promise.all([
+      const [branchResponse, verificationResponse, eventsResponse, employeesResponse, enrollmentResponse, deviceResponse] = await Promise.all([
         fetch("/api/attendance/branches"),
         fetch("/api/attendance/verifications"),
         fetch("/api/attendance/events"),
         fetch("/api/employees"),
         fetch("/api/attendance/enrollment"),
+        fetch("/api/attendance/devices"),
       ]);
       const branchResult = await branchResponse.json();
       const verificationResult = await verificationResponse.json();
       const eventsResult = await eventsResponse.json();
       const employeesResult = await employeesResponse.json();
       const enrollmentResult = await enrollmentResponse.json();
+      const deviceResult = await deviceResponse.json();
       if (!branchResponse.ok) throw new Error(branchResult.error || "Unable to load branch settings");
       if (!verificationResponse.ok) throw new Error(verificationResult.error || "Unable to load verification attempts");
       if (!eventsResponse.ok) throw new Error(eventsResult.error || "Unable to load attendance events");
@@ -134,6 +156,9 @@ export default function AttendancePage() {
           provider: verification?.provider || (event.locationStatus !== "verified" ? "backend-gps" : undefined),
           faceMatchStatus: verification?.faceMatchStatus || "not_run",
           livenessStatus: verification?.livenessStatus || "not_run",
+          webauthnStatus: verification?.webauthnStatus || event.webauthnStatus || "not_run",
+          webauthnReason: verification?.webauthnReason || event.webauthnReason || "",
+          webauthnVerifiedAt: verification?.webauthnVerifiedAt || event.webauthnVerifiedAt || null,
           reason: verification?.reason || event.failureReason || "",
           createdAt: event.occurredAt,
         };
@@ -148,6 +173,7 @@ export default function AttendancePage() {
       setVerifications(attendanceAttempts);
       setEmployees(employeesResponse.ok ? employeesResult : []);
       setEnrollments(enrollmentResponse.ok ? enrollmentResult : []);
+      setRegisteredDevices(deviceResponse.ok ? deviceResult : []);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to load attendance module");
     } finally {
@@ -297,6 +323,27 @@ export default function AttendancePage() {
     }
   };
 
+  const updateDevice = async (deviceId: string, action: "approve" | "reject" | "revoke") => {
+    setMessage("");
+    setError("");
+    setUpdatingDeviceId(deviceId);
+    try {
+      const response = await fetch("/api/attendance/devices", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId, action }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Unable to update registered device");
+      setMessage(action === "approve" ? "Replacement device approved; the previous device is now inactive." : action === "reject" ? "Device request rejected." : "Device revoked.");
+      await refresh();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to update registered device");
+    } finally {
+      setUpdatingDeviceId("");
+    }
+  };
+
   const deleteEnrollment = async (item: Enrollment) => {
     const employeeName = employees.find((employee) => employee._id === item.employeeId)?.name || item.employeeId;
     const confirmed = window.confirm(
@@ -431,7 +478,7 @@ export default function AttendancePage() {
 
           <section className="rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6">
             <div className="mb-5 flex items-start gap-3 border-b border-neutral-200 pb-4"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-neutral-800"><ShieldCheck size={19} /></div><div><h2 className="text-base font-semibold text-neutral-900">Verification review</h2><p className="mt-1 text-xs leading-5 text-neutral-500">Review recent face verification outcomes and exceptions.</p></div></div>
-            {verifications.length === 0 ? <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 px-5 py-10 text-center"><div className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-500"><ShieldCheck size={20} /></div><p className="mt-4 text-sm font-semibold text-neutral-800">No verification activity yet</p><p className="mt-1 text-xs text-neutral-500">New employee attendance checks will appear here.</p></div> : <><div className="overflow-x-auto"><table className="w-full min-w-[440px] text-left text-sm"><thead><tr className="border-b border-neutral-200 text-[10px] font-semibold uppercase tracking-[0.14em] text-neutral-500"><th className="pb-3 pr-3">Employee</th><th className="pb-3 pr-3">Event</th><th className="pb-3 pr-3">Status</th><th className="pb-3">Created</th></tr></thead><tbody>{visibleVerifications.map((item) => { const employee = employees.find((entry) => entry._id === item.employeeId); return <tr key={item._id} className="border-b border-neutral-100 last:border-0"><td className="py-4 pr-3"><p className="font-semibold text-neutral-800">{employee?.name || item.employeeName || "Employee record unavailable"}</p><p className="mt-1 text-xs text-neutral-500">{employee?.employeeId || item.employeeId}</p></td><td className="py-4 pr-3 capitalize text-neutral-700">{item.eventType.replace("_", " ")}</td><td className="py-4 pr-3"><span className="inline-flex items-center gap-1.5 rounded-md bg-neutral-100 px-2 py-1 text-xs font-medium text-neutral-700">{item.status === "verified" ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}{item.status.replace("_", " ")}</span>{item.reason && <p className="mt-1 max-w-48 text-xs text-neutral-500">{item.reason}</p>}</td><td className="py-4 text-xs text-neutral-500">{new Date(item.createdAt).toLocaleString("en-IN")}</td></tr>; })}</tbody></table></div>{verifications.length > 3 && <div className="mt-4 flex justify-center border-t border-neutral-200 pt-4"><button type="button" aria-expanded={showAllVerificationRecords} onClick={() => setShowAllVerificationRecords((current) => !current)} className="rounded-lg border border-neutral-300 bg-white px-4 py-2 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-100">{showAllVerificationRecords ? "Show less" : `View more (${verifications.length - 3})`}</button></div>}</>}
+            {verifications.length === 0 ? <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 px-5 py-10 text-center"><div className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-500"><ShieldCheck size={20} /></div><p className="mt-4 text-sm font-semibold text-neutral-800">No verification activity yet</p><p className="mt-1 text-xs text-neutral-500">New employee attendance checks will appear here.</p></div> : <><div className="overflow-x-auto"><table className="w-full min-w-[440px] text-left text-sm"><thead><tr className="border-b border-neutral-200 text-[10px] font-semibold uppercase tracking-[0.14em] text-neutral-500"><th className="pb-3 pr-3">Employee</th><th className="pb-3 pr-3">Event</th><th className="pb-3 pr-3">Status</th><th className="pb-3">Created</th></tr></thead><tbody>{visibleVerifications.map((item) => { const employee = employees.find((entry) => entry._id === item.employeeId); return <tr key={item._id} className="border-b border-neutral-100 last:border-0"><td className="py-4 pr-3"><p className="font-semibold text-neutral-800">{employee?.name || item.employeeName || "Employee record unavailable"}</p><p className="mt-1 text-xs text-neutral-500">{employee?.employeeId || item.employeeId}</p></td><td className="py-4 pr-3 capitalize text-neutral-700">{item.eventType.replace("_", " ")}</td><td className="py-4 pr-3"><span className="inline-flex items-center gap-1.5 rounded-md bg-neutral-100 px-2 py-1 text-xs font-medium text-neutral-700">{item.status === "verified" ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}{item.status.replace("_", " ")}</span>{item.webauthnStatus && <p className="mt-1 text-xs text-neutral-500">Passkey: {item.webauthnStatus}{item.webauthnVerifiedAt ? ` · ${new Date(item.webauthnVerifiedAt).toLocaleString("en-IN")}` : ""}</p>}{item.webauthnReason && item.webauthnStatus !== "verified" && <p className="mt-1 max-w-48 text-xs text-neutral-500">{item.webauthnReason}</p>}{item.reason && <p className="mt-1 max-w-48 text-xs text-neutral-500">{item.reason}</p>}</td><td className="py-4 text-xs text-neutral-500">{new Date(item.createdAt).toLocaleString("en-IN")}</td></tr>; })}</tbody></table></div>{verifications.length > 3 && <div className="mt-4 flex justify-center border-t border-neutral-200 pt-4"><button type="button" aria-expanded={showAllVerificationRecords} onClick={() => setShowAllVerificationRecords((current) => !current)} className="rounded-lg border border-neutral-300 bg-white px-4 py-2 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-100">{showAllVerificationRecords ? "Show less" : `View more (${verifications.length - 3})`}</button></div>}</>}
           </section>
         </div>
 
@@ -449,6 +496,32 @@ export default function AttendancePage() {
             {enrollments.length === 0 ? <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 px-5 py-10 text-center"><div className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-500"><Upload size={19} /></div><p className="mt-4 text-sm font-semibold text-neutral-800">Nothing to approve</p><p className="mt-1 text-xs text-neutral-500">Submitted reference photos will appear here.</p></div> : <div className="space-y-2.5">{enrollments.map((item) => <div key={item._id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-white p-3.5"><div className="min-w-0"><p className="truncate text-sm font-semibold text-neutral-800">{employees.find((employee) => employee._id === item.employeeId)?.name || item.employeeId}</p><p className="mt-1 text-xs capitalize text-neutral-500">{item.status.replace("_", " ")}</p></div><div className="flex shrink-0 flex-wrap items-center gap-2">{item.status === "pending_approval" ? <><button type="button" onClick={() => approveEnrollment(item.employeeId, true)} className="rounded-md bg-neutral-900 px-3 py-2 text-xs font-semibold text-white transition hover:bg-neutral-700">Approve</button><button type="button" onClick={() => approveEnrollment(item.employeeId, false)} className="rounded-md border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-100">Reject</button></> : <span className="rounded-md bg-neutral-100 px-2.5 py-1 text-xs font-medium text-neutral-600">{item.approvedAt ? "Approved" : "Inactive"}</span>}<button type="button" disabled={deletingEnrollmentEmployeeId === item.employeeId} onClick={() => void deleteEnrollment(item)} className="rounded-md border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50">{deletingEnrollmentEmployeeId === item.employeeId ? "Deleting..." : "Delete"}</button></div></div>)}</div>}
           </section>
         </div>
+
+        <section className="mt-5 rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6">
+          <div className="mb-5 flex items-start gap-3 border-b border-neutral-200 pb-4">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-neutral-800"><Smartphone size={19} /></div>
+            <div><h2 className="text-base font-semibold text-neutral-900">Employee passkey devices</h2><p className="mt-1 text-xs leading-5 text-neutral-500">Approve replacement devices, reject requests, or revoke active credentials.</p></div>
+          </div>
+          {registeredDevices.length === 0
+            ? <p className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 px-5 py-8 text-center text-sm text-neutral-500">No passkey devices have been registered.</p>
+            : <div className="space-y-2.5">{registeredDevices.map((device) => {
+              const employeeName = employees.find((employee) => employee._id === device.employeeId)?.name || device.employeeId;
+              return <div key={device._id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-neutral-200 p-3.5">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-neutral-800">{employeeName} · {device.deviceName}</p>
+                  <p className="mt-1 text-xs capitalize text-neutral-500">{device.status.replace("_", " ")} · {device.credentialDeviceType === "multiDevice" || device.credentialBackedUp ? "may sync across devices" : "device-bound credential"}</p>
+                  <p className="mt-1 text-xs text-neutral-500">Registered {new Date(device.createdAt).toLocaleString("en-IN")}{device.lastUsedAt ? ` · Last used ${new Date(device.lastUsedAt).toLocaleString("en-IN")}` : ""}</p>
+                </div>
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  {device.status === "pending_approval" && <>
+                    <button type="button" disabled={updatingDeviceId === device._id} onClick={() => void updateDevice(device._id, "approve")} className="rounded-md bg-neutral-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-60">Approve</button>
+                    <button type="button" disabled={updatingDeviceId === device._id} onClick={() => void updateDevice(device._id, "reject")} className="rounded-md border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-700 disabled:opacity-60">Reject</button>
+                  </>}
+                  {device.status === "active" && <button type="button" disabled={updatingDeviceId === device._id} onClick={() => void updateDevice(device._id, "revoke")} className="rounded-md border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 disabled:opacity-60">Revoke</button>}
+                </div>
+              </div>;
+            })}</div>}
+        </section>
 
         <form onSubmit={saveCredentials} className="mt-5 rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6">
           <div className="mb-5 flex items-start gap-3 border-b border-neutral-200 pb-4"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-neutral-800"><KeyRound size={19} /></div><div><h2 className="text-base font-semibold text-neutral-900">Provision employee access</h2><p className="mt-1 text-xs leading-5 text-neutral-500">Set access on the existing employee account; no duplicate account is created.</p></div></div>

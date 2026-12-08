@@ -3,11 +3,18 @@
 import { Camera, Loader2, LogOut, MapPin } from "lucide-react";
 import NextImage from "next/image";
 import { useEffect, useRef, useState } from "react";
+import { browserSupportsWebAuthn, platformAuthenticatorIsAvailable, startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { getFaceDescriptor, getFaceProcessingError } from "@/lib/browser-face";
 import { getIndiaAttendanceTime, isAttendanceCutoffReached } from "@/lib/attendance-time";
 
 type CaptureState = "idle" | "requesting" | "ready" | "failed";
 type AttendanceHistoryRecord = { date: string; status: string; note?: string };
+type WebAuthnDeviceInfo = {
+  status: "active" | "pending_approval" | "rejected" | "revoked" | "replaced";
+  deviceName: string;
+  credentialDeviceType: "singleDevice" | "multiDevice";
+  credentialBackedUp: boolean;
+};
 
 export default function EmployeeAttendancePage() {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -34,6 +41,10 @@ export default function EmployeeAttendancePage() {
   const [canCheckIn, setCanCheckIn] = useState(true);
   const [canCheckOut, setCanCheckOut] = useState(false);
   const [cutoffReached, setCutoffReached] = useState(false);
+  const [webAuthnDevice, setWebAuthnDevice] = useState<WebAuthnDeviceInfo | null>(null);
+  const [hasWebAuthnDeviceHistory, setHasWebAuthnDeviceHistory] = useState(false);
+  const [hasPendingWebAuthnDevice, setHasPendingWebAuthnDevice] = useState(false);
+  const [registeringDevice, setRegisteringDevice] = useState(false);
 
   useEffect(() => () => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -61,6 +72,9 @@ export default function EmployeeAttendancePage() {
           setCanCheckIn(result.canCheckIn !== false);
           setCanCheckOut(result.canCheckOut === true);
           setCutoffReached(isAttendanceCutoffReached());
+          setWebAuthnDevice(result.webAuthnDevice || null);
+          setHasWebAuthnDeviceHistory(result.hasWebAuthnDeviceHistory === true);
+          setHasPendingWebAuthnDevice(result.hasPendingWebAuthnDevice === true);
         })
         .catch(() => undefined);
     }, 0);
@@ -89,6 +103,9 @@ export default function EmployeeAttendancePage() {
         setAttendanceHistoryAvailable(result.attendanceHistoryAvailable !== false);
         setCanCheckIn(result.canCheckIn !== false);
         setCanCheckOut(result.canCheckOut === true);
+        setWebAuthnDevice(result.webAuthnDevice || null);
+        setHasWebAuthnDeviceHistory(result.hasWebAuthnDeviceHistory === true);
+        setHasPendingWebAuthnDevice(result.hasPendingWebAuthnDevice === true);
         displayedDate = date;
         lastStatusRefresh = Date.now();
         if (cutoffReached) refreshedAfterCutoffDate = date;
@@ -127,6 +144,9 @@ export default function EmployeeAttendancePage() {
         setCanCheckIn(profile.canCheckIn !== false);
         setCanCheckOut(profile.canCheckOut === true);
         setCutoffReached(isAttendanceCutoffReached());
+        setWebAuthnDevice(profile.webAuthnDevice || null);
+        setHasWebAuthnDeviceHistory(profile.hasWebAuthnDeviceHistory === true);
+        setHasPendingWebAuthnDevice(profile.hasPendingWebAuthnDevice === true);
       } catch {
         setEmployeeMessage("Signed in, but attendance history could not be loaded.");
       }
@@ -250,12 +270,31 @@ export default function EmployeeAttendancePage() {
       setAttendanceMessage("Capture a fresh selfie before submitting.");
       return;
     }
+    if (!browserSupportsWebAuthn()) {
+      setAttendanceMessage("This browser does not support passkey verification. Use a current Android or iPhone browser.");
+      return;
+    }
+    if (webAuthnDevice?.status !== "active") {
+      setAttendanceMessage("Register an approved passkey on this device before marking attendance.");
+      return;
+    }
     setSubmitting(true);
-    setAttendanceMessage("Checking GPS and verification...");
+    setAttendanceMessage("Checking GPS and preparing passkey verification...");
     try {
+      if (!(await platformAuthenticatorIsAvailable())) {
+        throw new Error("No compatible passkey authenticator is available on this device.");
+      }
       const position = await new Promise<GeolocationPosition>((resolve, reject) => {
         navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, maximumAge: 0, timeout: 15_000 });
       });
+      const optionsResponse = await fetch("/api/attendance/webauthn/authentication-options", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ eventType }),
+      });
+      const optionsResult = await optionsResponse.json();
+      if (!optionsResponse.ok) throw new Error(optionsResult.error || "Unable to start passkey verification.");
+      const webauthnResponse = await startAuthentication({ optionsJSON: optionsResult.options });
       const response = await fetch("/api/attendance/employee", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -267,6 +306,8 @@ export default function EmployeeAttendancePage() {
           selfie,
           challenge,
           selfieDescriptor,
+          webauthnChallengeId: optionsResult.challengeId,
+          webauthnResponse,
         }),
       });
       const result = await response.json();
@@ -300,9 +341,62 @@ export default function EmployeeAttendancePage() {
         : "";
       setAttendanceMessage(`${eventType === "check_in" ? "Check-in" : "Check-out"} verified.${autoAbsentMessage}${whatsappMessage}`);
     } catch (error) {
-      setAttendanceMessage(error instanceof Error ? error.message : "Attendance could not be recorded");
+      const cancelled = error instanceof DOMException && error.name === "NotAllowedError";
+      setAttendanceMessage(cancelled
+        ? "Passkey verification was cancelled or timed out. Try again."
+        : error instanceof Error ? error.message : "Attendance could not be recorded");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const registerDevice = async () => {
+    if (!browserSupportsWebAuthn()) {
+      setAttendanceMessage("This browser does not support passkeys. Use a current Android or iPhone browser.");
+      return;
+    }
+    setRegisteringDevice(true);
+    setAttendanceMessage("Preparing passkey registration...");
+    try {
+      if (!(await platformAuthenticatorIsAvailable())) {
+        throw new Error("No compatible passkey authenticator is available on this device.");
+      }
+      const optionsResponse = await fetch("/api/attendance/webauthn/registration-options", { method: "POST" });
+      const optionsResult = await optionsResponse.json();
+      if (!optionsResponse.ok) throw new Error(optionsResult.error || "Unable to start passkey registration.");
+      const credential = await startRegistration({ optionsJSON: optionsResult.options });
+      const deviceName = /iPhone/i.test(navigator.userAgent)
+        ? "iPhone"
+        : /iPad/i.test(navigator.userAgent)
+          ? "iPad"
+          : /Android/i.test(navigator.userAgent)
+            ? "Android device"
+            : "Employee device";
+      const response = await fetch("/api/attendance/webauthn/registration-verification", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ challengeId: optionsResult.challengeId, response: credential, deviceName }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Passkey registration failed.");
+      if (result.status === "active") {
+        setWebAuthnDevice({
+          status: result.status,
+          deviceName: result.deviceName,
+          credentialDeviceType: result.credentialDeviceType,
+          credentialBackedUp: result.credentialBackedUp,
+        });
+      }
+      setHasPendingWebAuthnDevice(result.status === "pending_approval");
+      setHasWebAuthnDeviceHistory(true);
+      setAttendanceMessage(result.message);
+    } catch (error) {
+      const cancelled = error instanceof DOMException && error.name === "NotAllowedError";
+      setAttendanceMessage(cancelled
+        ? "Passkey registration was cancelled or timed out. Try again on the device you want to register."
+        : error instanceof Error ? error.message : "Passkey registration failed.");
+    } finally {
+      setRegisteringDevice(false);
     }
   };
 
@@ -370,12 +464,37 @@ export default function EmployeeAttendancePage() {
           {attendanceMessage && <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">{attendanceMessage}</div>}
           {whatsappLink && <a href={whatsappLink} target="_blank" rel="noopener noreferrer" className="mt-3 flex min-h-11 items-center justify-center rounded-lg border border-emerald-600 px-4 py-3 text-sm font-semibold text-emerald-700">Open WhatsApp confirmation</a>}
           <div className="mt-4 grid grid-cols-2 gap-3">
-            {!cutoffReached && canCheckIn && <button onClick={() => submitAttendance("check_in")} disabled={!authenticated || !selfie || selfieDescriptor.length !== 128 || submitting} className="rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50">{submitting ? "Submitting..." : "Check in"}</button>}
-            {!cutoffReached && canCheckOut && <button onClick={() => submitAttendance("check_out")} disabled={!authenticated || !selfie || selfieDescriptor.length !== 128 || submitting} className="rounded-lg border border-blue-600 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50">Check out</button>}
+            {!cutoffReached && canCheckIn && <button onClick={() => submitAttendance("check_in")} disabled={!authenticated || !selfie || selfieDescriptor.length !== 128 || webAuthnDevice?.status !== "active" || submitting} className="rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50">{submitting ? "Submitting..." : "Check in"}</button>}
+            {!cutoffReached && canCheckOut && <button onClick={() => submitAttendance("check_out")} disabled={!authenticated || !selfie || selfieDescriptor.length !== 128 || webAuthnDevice?.status !== "active" || submitting} className="rounded-lg border border-blue-600 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50">Check out</button>}
           </div>
           {!cutoffReached && !canCheckIn && !canCheckOut && <p className="mt-3 text-center text-sm text-slate-500">Today&apos;s attendance check-in is complete.</p>}
           {cutoffReached && <p className="mt-3 text-center text-sm text-slate-500">Attendance closes at 11:59 AM IST. Contact an administrator for corrections.</p>}
         </section>
+        {authenticated && <section className="mt-4 rounded-xl border bg-white p-5 shadow-sm">
+          <h2 className="font-semibold">Passkey device</h2>
+          {webAuthnDevice?.status === "active"
+            ? <div className="mt-2 text-sm text-slate-600">
+              <p>Active passkey: {webAuthnDevice.deviceName}.</p>
+              {webAuthnDevice.credentialDeviceType === "multiDevice" || webAuthnDevice.credentialBackedUp
+                ? <p className="mt-1 text-xs text-amber-700">This passkey may be synced to other devices by your platform account.</p>
+                : null}
+              {hasPendingWebAuthnDevice
+                ? <p className="mt-2 text-sm text-amber-700">Your replacement-device request is waiting for admin approval.</p>
+                : <button onClick={registerDevice} disabled={registeringDevice} className="mt-3 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-60">
+                  {registeringDevice ? "Registering..." : "Request replacement device"}
+                </button>}
+              <p className="mt-2 text-xs text-slate-500">A replacement requires admin approval. Register it from the new device.</p>
+            </div>
+            : webAuthnDevice?.status === "pending_approval"
+              ? <p className="mt-2 text-sm text-amber-700">Your device request is waiting for admin approval. Attendance remains available on the current active device, if any.</p>
+              : <div className="mt-2 text-sm text-slate-600">
+                <p>{hasWebAuthnDeviceHistory ? "No active passkey is registered. A new device request requires admin approval." : "Register this device to enable attendance with passkey verification."}</p>
+                {!hasPendingWebAuthnDevice && <button onClick={registerDevice} disabled={registeringDevice} className="mt-3 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-60">
+                  {registeringDevice ? "Registering..." : hasWebAuthnDeviceHistory ? "Request replacement device" : "Register this device"}
+                </button>}
+                {hasPendingWebAuthnDevice && <p className="mt-2 text-sm text-amber-700">Your device request is waiting for admin approval.</p>}
+              </div>}
+        </section>}
         {authenticated && <section className="mt-4 rounded-xl border bg-white p-5 shadow-sm">
           <div className="flex items-center justify-between gap-3">
             <h2 className="font-semibold">My attendance this month</h2>

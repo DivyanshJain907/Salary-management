@@ -22,6 +22,21 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 The payroll dashboard and administrative APIs require a valid admin password session. The `/attendance` admin page also checks the session on the server before rendering. Employee attendance is a separate flow at `/employee/attendance` and requires employee credentials; it does not grant access to payroll or admin APIs.
 
+## Employee passkeys
+
+Employee attendance requires an approved WebAuthn passkey in addition to the existing face and GPS checks. During local development, the relying-party ID and origin are inferred from the request host. Production deployments must configure both values to match the public site exactly:
+
+```text
+WEBAUTHN_RP_ID=payroll.example.com
+WEBAUTHN_ORIGIN=https://payroll.example.com
+```
+
+`WEBAUTHN_RP_ID` is a hostname without a scheme or port. `WEBAUTHN_ORIGIN` is the exact HTTPS origin without a path. Passkeys require HTTPS in production; `localhost` is supported for local development. Replacement-device approval uses a MongoDB transaction, so the production MongoDB deployment must support transactions.
+
+The application limits each employee to one active WebAuthn credential. Some platform passkeys can sync across devices; WebAuthn cannot guarantee that a synced credential is physically present on only one device.
+
+The first successfully registered credential becomes active immediately. Any later registration request stays pending until an administrator approves it; approval atomically replaces the previous active credential.
+
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
 ## Learn More

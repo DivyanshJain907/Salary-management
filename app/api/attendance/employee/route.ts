@@ -8,9 +8,11 @@ import { Attendance } from "@/models/Attendance";
 import { Employee } from "@/models/Employee";
 import { AttendanceVerification } from "@/models/AttendanceVerification";
 import { FaceEnrollment } from "@/models/FaceEnrollment";
+import { WebAuthnDevice } from "@/models/WebAuthnDevice";
 import { haversineDistanceMeters } from "@/lib/attendance";
 import { ensureMissingEmployeesAreAbsent } from "@/lib/auto-absence";
 import { faceVerificationProvider } from "@/lib/attendance-verification";
+import { isAuthenticationResponse, verifyDeviceAuthentication } from "@/lib/webauthn";
 import { randomUUID } from "crypto";
 import { Types } from "mongoose";
 import { sendVerifiedAttendanceWhatsapp } from "@/lib/whatsapp";
@@ -24,10 +26,14 @@ export async function GET() {
   if (!employeeId) return NextResponse.json({ error: "Employee authentication required" }, { status: 401 });
   await connectToDatabase();
   await ensureMissingEmployeesAreAbsent();
-  const [employee, branch, events] = await Promise.all([
+  const [employee, branch, events, devices] = await Promise.all([
     Employee.findById(employeeId).select("name role employeeId").lean<{ name: string; role?: string; employeeId?: string } | null>(),
     AttendanceBranch.findOne({ enabled: true }).lean(),
     AttendanceEvent.find({ employeeId }).sort({ occurredAt: -1 }).limit(20).lean(),
+    WebAuthnDevice.find({ employeeId })
+      .select("status deviceName credentialDeviceType credentialBackedUp createdAt approvedAt")
+      .sort({ createdAt: -1 })
+      .lean(),
   ]);
   const attendanceDate = getIndiaAttendanceTime().date;
   const attendanceDayStart = new Date(`${attendanceDate}T00:00:00+05:30`);
@@ -60,6 +66,12 @@ export async function GET() {
     employee,
     branch,
     events,
+    webAuthnDevice: devices.find((device) => device.status === "active")
+      || devices.find((device) => device.status === "pending_approval")
+      || devices[0]
+      || null,
+    hasWebAuthnDeviceHistory: devices.length > 0,
+    hasPendingWebAuthnDevice: devices.some((device) => device.status === "pending_approval"),
     canCheckIn: !latestVerifiedAttendanceEvent && !adminMarkedPresent,
     canCheckOut: latestVerifiedAttendanceEvent
       ? latestVerifiedAttendanceEvent.eventType === "check_in"
@@ -115,6 +127,38 @@ export async function POST(request: Request) {
     )) {
       return NextResponse.json({ error: "A verified check-in is required before checking out." }, { status: 409 });
     }
+    const challengeId = typeof body.webauthnChallengeId === "string" ? body.webauthnChallengeId : "";
+    const webAuthnResponse = body.webauthnResponse;
+    const webAuthnResult = Types.ObjectId.isValid(challengeId) && isAuthenticationResponse(webAuthnResponse)
+      ? await verifyDeviceAuthentication(
+        employeeId,
+        challengeId,
+        eventType,
+        webAuthnResponse,
+        request,
+      )
+      : { verified: false as const, reason: "Complete passkey verification before submitting attendance." };
+    if (!webAuthnResult.verified) {
+      await AttendanceVerification.create({
+        sessionId: randomUUID(),
+        employeeId,
+        eventType,
+        status: "failed",
+        provider: "webauthn",
+        faceMatchStatus: "not_run",
+        livenessStatus: "not_run",
+        webauthnStatus: "failed",
+        webauthnReason: webAuthnResult.reason,
+        reason: webAuthnResult.reason,
+      });
+      return NextResponse.json({ error: webAuthnResult.reason }, { status: 422 });
+    }
+    const webAuthnAudit = {
+      webauthnStatus: "verified" as const,
+      webauthnDeviceId: webAuthnResult.deviceId,
+      webauthnVerifiedAt: webAuthnResult.verifiedAt,
+      webauthnReason: "Passkey signature verified",
+    };
     const latitude = typeof body.latitude === "number" ? body.latitude : NaN;
     const longitude = typeof body.longitude === "number" ? body.longitude : NaN;
     const accuracyMeters = typeof body.accuracyMeters === "number" ? body.accuracyMeters : null;
@@ -162,6 +206,7 @@ export async function POST(request: Request) {
         provider: "backend-gps",
         faceMatchStatus: "not_run",
         livenessStatus: "not_run",
+        ...webAuthnAudit,
         reason: failureReason,
       });
       await AttendanceEvent.create({
@@ -176,6 +221,7 @@ export async function POST(request: Request) {
         accuracyMeters,
         distanceMeters,
         locationStatus,
+        ...webAuthnAudit,
         verificationId: verification._id,
         failureReason,
       });
@@ -192,6 +238,7 @@ export async function POST(request: Request) {
         provider: "unconfigured",
         faceMatchStatus: "not_run",
         livenessStatus: "not_run",
+        ...webAuthnAudit,
         reason: "Active approved employee reference photo is missing",
       });
       await AttendanceEvent.create({
@@ -206,6 +253,7 @@ export async function POST(request: Request) {
         accuracyMeters,
         distanceMeters,
         locationStatus,
+        ...webAuthnAudit,
         verificationId: verification._id,
         failureReason: verification.reason,
       });
@@ -247,6 +295,7 @@ export async function POST(request: Request) {
       provider: result.provider,
       faceMatchStatus: result.faceMatchStatus,
       livenessStatus: result.livenessStatus,
+      ...webAuthnAudit,
       challenge,
       reason: result.reason,
     });
@@ -262,6 +311,9 @@ export async function POST(request: Request) {
       accuracyMeters,
       distanceMeters,
       locationStatus,
+      webauthnStatus: webAuthnAudit.webauthnStatus,
+      webauthnDeviceId: webAuthnAudit.webauthnDeviceId,
+      webauthnVerifiedAt: webAuthnAudit.webauthnVerifiedAt,
       verificationId: verification._id,
       failureReason: result.reason,
     });
