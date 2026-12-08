@@ -16,7 +16,7 @@ import { isAuthenticationResponse, requireWebAuthnRequestOrigin, verifyDeviceAut
 import { randomUUID } from "crypto";
 import { Types } from "mongoose";
 import { sendVerifiedAttendanceWhatsapp } from "@/lib/whatsapp";
-import { getIndiaAttendanceTime, isAttendanceCutoffReached } from "@/lib/attendance-time";
+import { getIndiaAttendanceTime, hasShiftStarted, isAttendanceCutoffReached } from "@/lib/attendance-time";
 
 export const runtime = "nodejs";
 
@@ -28,7 +28,8 @@ export async function GET() {
   await ensureMissingEmployeesAreAbsent();
   const [employee, branch, events, devices] = await Promise.all([
     Employee.findById(employeeId).select("name role employeeId").lean<{ name: string; role?: string; employeeId?: string } | null>(),
-    AttendanceBranch.findOne({ enabled: true }).lean(),
+    AttendanceBranch.findOne({ enabled: true })
+      .lean<{ shiftStart: string; shiftEnd: string; timezone: string } | null>(),
     AttendanceEvent.find({ employeeId }).sort({ occurredAt: -1 }).limit(20).lean(),
     WebAuthnDevice.find({ employeeId })
       .select("status deviceName credentialDeviceType credentialBackedUp createdAt approvedAt")
@@ -61,6 +62,7 @@ export async function GET() {
       date: { $regex: `^${attendanceDate.slice(0, 7)}` },
     }).sort({ date: -1 }).limit(31).lean()
     : [];
+  const shiftStarted = !branch || hasShiftStarted(branch.shiftStart, branch.shiftEnd, branch.timezone);
   return NextResponse.json({
     employeeId,
     employee,
@@ -72,7 +74,8 @@ export async function GET() {
       || null,
     hasWebAuthnDeviceHistory: devices.length > 0,
     hasPendingWebAuthnDevice: devices.some((device) => device.status === "pending_approval"),
-    canCheckIn: !latestVerifiedAttendanceEvent && !adminMarkedPresent,
+    shiftStarted,
+    canCheckIn: shiftStarted && !latestVerifiedAttendanceEvent && !adminMarkedPresent,
     canCheckOut: latestVerifiedAttendanceEvent
       ? latestVerifiedAttendanceEvent.eventType === "check_in"
       : adminMarkedPresent,
@@ -103,6 +106,17 @@ export async function POST(request: Request) {
     if (!employee) return NextResponse.json({ error: "Employee record not found" }, { status: 404 });
     const body = await request.json();
     const eventType = body.eventType === "check_out" ? "check_out" : "check_in";
+    if (eventType === "check_in") {
+      const branch = await AttendanceBranch.findOne({ enabled: true })
+        .select("shiftStart shiftEnd timezone")
+        .lean<{ shiftStart: string; shiftEnd: string; timezone: string } | null>();
+      if (branch && !hasShiftStarted(branch.shiftStart, branch.shiftEnd, branch.timezone)) {
+        return NextResponse.json(
+          { error: `Check-in is available starting at ${branch.shiftStart} (${branch.timezone}).` },
+          { status: 403 },
+        );
+      }
+    }
     const attendanceDate = getIndiaAttendanceTime().date;
     const attendanceDayStart = new Date(`${attendanceDate}T00:00:00+05:30`);
     const [latestVerifiedAttendanceEvent, uniqueEmployeeName] = await Promise.all([

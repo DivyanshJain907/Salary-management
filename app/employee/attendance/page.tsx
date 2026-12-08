@@ -9,10 +9,18 @@ import { getIndiaAttendanceTime, isAttendanceCutoffReached } from "@/lib/attenda
 
 type CaptureState = "idle" | "requesting" | "ready" | "failed";
 type AttendanceHistoryRecord = { date: string; status: string; note?: string };
+type ShiftSchedule = { shiftStart: string; shiftEnd: string; timezone: string };
 type WebAuthnDeviceInfo = {
   status: "active" | "pending_approval" | "rejected" | "revoked" | "replaced";
   deviceName: string;
 };
+
+function formatShiftTime(time: string) {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time);
+  if (!match) return time;
+  const hour = Number(match[1]);
+  return `${hour % 12 || 12}:${match[2]} ${hour >= 12 ? "PM" : "AM"}`;
+}
 
 export default function EmployeeAttendancePage() {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -36,8 +44,10 @@ export default function EmployeeAttendancePage() {
   const [selfieDescriptor, setSelfieDescriptor] = useState<number[]>([]);
   const [attendanceHistory, setAttendanceHistory] = useState<AttendanceHistoryRecord[]>([]);
   const [attendanceHistoryAvailable, setAttendanceHistoryAvailable] = useState(true);
-  const [canCheckIn, setCanCheckIn] = useState(true);
+  const [canCheckIn, setCanCheckIn] = useState(false);
   const [canCheckOut, setCanCheckOut] = useState(false);
+  const [shiftSchedule, setShiftSchedule] = useState<ShiftSchedule | null>(null);
+  const [shiftStarted, setShiftStarted] = useState(false);
   const [cutoffReached, setCutoffReached] = useState(false);
   const [webAuthnDevice, setWebAuthnDevice] = useState<WebAuthnDeviceInfo | null>(null);
   const [hasWebAuthnDeviceHistory, setHasWebAuthnDeviceHistory] = useState(false);
@@ -69,6 +79,12 @@ export default function EmployeeAttendancePage() {
           setAttendanceHistoryAvailable(result.attendanceHistoryAvailable !== false);
           setCanCheckIn(result.canCheckIn !== false);
           setCanCheckOut(result.canCheckOut === true);
+          setShiftSchedule(result.branch ? {
+            shiftStart: result.branch.shiftStart,
+            shiftEnd: result.branch.shiftEnd,
+            timezone: result.branch.timezone,
+          } : null);
+          setShiftStarted(result.shiftStarted === true);
           setCutoffReached(isAttendanceCutoffReached());
           setWebAuthnDevice(result.webAuthnDevice || null);
           setHasWebAuthnDeviceHistory(result.hasWebAuthnDeviceHistory === true);
@@ -101,6 +117,12 @@ export default function EmployeeAttendancePage() {
         setAttendanceHistoryAvailable(result.attendanceHistoryAvailable !== false);
         setCanCheckIn(result.canCheckIn !== false);
         setCanCheckOut(result.canCheckOut === true);
+        setShiftSchedule(result.branch ? {
+          shiftStart: result.branch.shiftStart,
+          shiftEnd: result.branch.shiftEnd,
+          timezone: result.branch.timezone,
+        } : null);
+        setShiftStarted(result.shiftStarted === true);
         setWebAuthnDevice(result.webAuthnDevice || null);
         setHasWebAuthnDeviceHistory(result.hasWebAuthnDeviceHistory === true);
         setHasPendingWebAuthnDevice(result.hasPendingWebAuthnDevice === true);
@@ -141,6 +163,12 @@ export default function EmployeeAttendancePage() {
         setAttendanceHistoryAvailable(profile.attendanceHistoryAvailable !== false);
         setCanCheckIn(profile.canCheckIn !== false);
         setCanCheckOut(profile.canCheckOut === true);
+        setShiftSchedule(profile.branch ? {
+          shiftStart: profile.branch.shiftStart,
+          shiftEnd: profile.branch.shiftEnd,
+          timezone: profile.branch.timezone,
+        } : null);
+        setShiftStarted(profile.shiftStarted === true);
         setCutoffReached(isAttendanceCutoffReached());
         setWebAuthnDevice(profile.webAuthnDevice || null);
         setHasWebAuthnDeviceHistory(profile.hasWebAuthnDeviceHistory === true);
@@ -407,8 +435,10 @@ export default function EmployeeAttendancePage() {
     await fetch("/api/auth/employee/logout", { method: "POST" });
     setAuthenticated(false);
     setEmployeeName("");
-    setCanCheckIn(true);
+    setCanCheckIn(false);
     setCanCheckOut(false);
+    setShiftSchedule(null);
+    setShiftStarted(false);
     setEmployeeMessage("Signed out. Sign in again when you are ready.");
   };
 
@@ -432,7 +462,12 @@ export default function EmployeeAttendancePage() {
         <div className="mb-6">
           <p className="text-sm font-medium text-blue-700">Jain Sales Corporation</p>
           <h1 className="mt-1 text-2xl font-semibold">Attendance</h1>
-          <p className="mt-1 text-sm text-slate-500">Shift: 10:00 AM - 7:00 PM · Asia/Kolkata{employeeName ? ` · ${employeeName}` : ""}</p>
+          <p className="mt-1 text-sm text-slate-500">
+            {shiftSchedule
+              ? `Shift: ${formatShiftTime(shiftSchedule.shiftStart)} - ${formatShiftTime(shiftSchedule.shiftEnd)} · ${shiftSchedule.timezone}`
+              : authenticated ? "Shift schedule unavailable" : "Sign in to view your shift schedule"}
+            {employeeName ? ` · ${employeeName}` : ""}
+          </p>
         </div>
 
         {!authenticated ? <form onSubmit={login} className="mb-4 rounded-xl border bg-white p-5 shadow-sm">
@@ -467,10 +502,13 @@ export default function EmployeeAttendancePage() {
           {attendanceMessage && <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">{attendanceMessage}</div>}
           {whatsappLink && <a href={whatsappLink} target="_blank" rel="noopener noreferrer" className="mt-3 flex min-h-11 items-center justify-center rounded-lg border border-emerald-600 px-4 py-3 text-sm font-semibold text-emerald-700">Open WhatsApp confirmation</a>}
           <div className="mt-4 grid grid-cols-2 gap-3">
-            {!cutoffReached && canCheckIn && <button onClick={() => submitAttendance("check_in")} disabled={!authenticated || !selfie || selfieDescriptor.length !== 128 || webAuthnDevice?.status !== "active" || submitting} className="rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50">{submitting ? "Submitting..." : "Check in"}</button>}
+            {!cutoffReached && shiftStarted && canCheckIn && <button onClick={() => submitAttendance("check_in")} disabled={!authenticated || !selfie || selfieDescriptor.length !== 128 || webAuthnDevice?.status !== "active" || submitting} className="rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50">{submitting ? "Submitting..." : "Check in"}</button>}
             {!cutoffReached && canCheckOut && <button onClick={() => submitAttendance("check_out")} disabled={!authenticated || !selfie || selfieDescriptor.length !== 128 || webAuthnDevice?.status !== "active" || submitting} className="rounded-lg border border-blue-600 px-4 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50">Check out</button>}
           </div>
-          {!cutoffReached && !canCheckIn && !canCheckOut && <p className="mt-3 text-center text-sm text-slate-500">Today&apos;s attendance check-in is complete.</p>}
+          {authenticated && !cutoffReached && !shiftStarted && <p className="mt-3 text-center text-sm text-slate-500">
+            Check-in opens at {shiftSchedule ? `${formatShiftTime(shiftSchedule.shiftStart)} (${shiftSchedule.timezone})` : "your shift start"}.
+          </p>}
+          {!cutoffReached && shiftStarted && !canCheckIn && !canCheckOut && <p className="mt-3 text-center text-sm text-slate-500">Today&apos;s attendance check-in is complete.</p>}
           {cutoffReached && <p className="mt-3 text-center text-sm text-slate-500">Attendance closes at 11:59 AM IST. Contact an administrator for corrections.</p>}
         </section>
         {authenticated && <section className="mt-4 rounded-xl border bg-white p-5 shadow-sm">
