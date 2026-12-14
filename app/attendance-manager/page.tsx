@@ -2,6 +2,7 @@
 
 import { CalendarDays, LogOut, Plus, RefreshCw, Save, X } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import InstallAppButton from "@/components/InstallAppButton";
 
 type Employee = { _id: string; employeeId?: string; name: string; role: string };
 type AttendanceRecord = { _id: string; employeeName: string; date: string; status: string; note?: string };
@@ -211,6 +212,7 @@ export default function AttendanceManagerPage() {
           </label>
           {loginError && <p role="alert" className="mt-2 text-sm text-rose-600">{loginError}</p>}
           <button className="mt-5 w-full rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">Sign in</button>
+          <div className="mt-4 flex justify-center"><InstallAppButton /></div>
         </form>
       </main>
     );
@@ -227,6 +229,7 @@ export default function AttendanceManagerPage() {
           </div>
           <div className="flex gap-2">
             <button type="button" onClick={() => { setError(""); setLoading(true); setRefreshVersion((current) => current + 1); }} disabled={loading} className="inline-flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"><RefreshCw size={15} />Refresh</button>
+            <InstallAppButton />
             <button type="button" onClick={() => void logout()} className="inline-flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"><LogOut size={15} />Sign out</button>
           </div>
         </header>

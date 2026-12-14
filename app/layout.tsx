@@ -17,8 +17,8 @@ export const metadata: Metadata = {
   description: "Employee salary and payroll management",
   manifest: "/manifest.webmanifest",
   icons: {
-    icon: "/logo.png",
-    apple: "/logo.png",
+    icon: "/icons/jain-payroll-192.png",
+    apple: "/icons/jain-payroll-192.png",
   },
 };
 

@@ -22,6 +22,10 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 The payroll dashboard and administrative APIs require a valid admin password session. The `/attendance` admin page also checks the session on the server before rendering. Employee attendance is a separate flow at `/employee/attendance` and requires employee credentials; it does not grant access to payroll or admin APIs.
 
+## Install on mobile
+
+The admin and attendance manager screens can be installed as a Progressive Web App (PWA); this does not create or download an APK. Deploy the site over HTTPS, open it in a supported mobile browser, and use **Install app** or the browser's **Add to Home screen** option. On iOS Safari, use **Share** → **Add to Home Screen**. The installed app opens at the admin sign-in and includes an Attendance Manager shortcut.
+
 ## Employee passkeys
 
 Employee attendance requires an approved WebAuthn passkey in addition to the existing face and GPS checks. During local development, the relying-party ID and origin are inferred from the request host. Production deployments must configure both values in the server runtime environment (not client-exposed `NEXT_PUBLIC_*` variables) to match the public site exactly:
