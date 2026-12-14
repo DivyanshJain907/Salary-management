@@ -4,8 +4,9 @@ import { authCookieName, isValidAuthToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
 import { getDatePrefixFilter, getRequestedMonth } from "@/lib/month-filter";
 import { Attendance } from "@/models/Attendance";
-import { getAttendanceAccessRole } from "@/lib/attendance";
+import { getAttendanceAccessRole, isAttendanceManagerSession } from "@/lib/attendance";
 import { Employee } from "@/models/Employee";
+import { AdminNotification } from "@/models/AdminNotification";
 
 export const runtime = "nodejs";
 
@@ -32,6 +33,8 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const role = await getAttendanceAccessRole();
   if (!role) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+  const managerAction = role === "manager"
+    || (request.headers.get("x-attendance-manager-action") === "true" && await isAttendanceManagerSession());
   try {
     const body = await request.json();
     const employeeName = typeof body.employeeName === "string" ? body.employeeName.trim() : "";
@@ -45,10 +48,18 @@ export async function POST(request: Request) {
     }
 
     await connectToDatabase();
-    if (role === "manager" && !await Employee.exists({ name: employeeName })) {
+    if (managerAction && !await Employee.exists({ name: employeeName })) {
       return NextResponse.json({ error: "Select an existing employee" }, { status: 400 });
     }
     const filter = { employeeName, date };
+    const previousRecord = managerAction
+      ? await Attendance.findOne(filter).select("status note").lean<{ status: string; note?: string } | null>()
+      : null;
+    const shouldNotify = managerAction && (
+      !previousRecord
+      || previousRecord.status !== status
+      || (previousRecord.note || "") !== note
+    );
     let created = false;
     try {
       const update = await Attendance.updateOne(
@@ -64,6 +75,24 @@ export async function POST(request: Request) {
     }
     const record = await Attendance.findOne(filter).lean();
     if (!record) throw new Error("Attendance record was not available after saving");
+    if (shouldNotify) {
+      const noteChanged = (previousRecord?.note || "") !== note;
+      const changeDescription = previousRecord
+        ? `${employeeName} on ${date}: ${previousRecord.status} to ${status}${noteChanged ? " (note updated)" : ""}`
+        : `${employeeName} on ${date}: ${status}`;
+      try {
+        await AdminNotification.create({
+          title: previousRecord ? "Attendance updated by manager" : "Attendance recorded by manager",
+          message: changeDescription,
+        });
+      } catch (error) {
+        console.error("Failed to create attendance manager notification", error);
+        return NextResponse.json({
+          ...record,
+          notificationWarning: "Attendance was saved, but the admin notification could not be created.",
+        }, { status: created ? 201 : 200 });
+      }
+    }
     return NextResponse.json(record, { status: created ? 201 : 200 });
   } catch (error: unknown) {
     console.error("Failed to record attendance", error);

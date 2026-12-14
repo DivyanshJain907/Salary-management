@@ -174,7 +174,7 @@ export default function AttendanceManagerPage() {
     try {
       const response = await fetch("/api/attendance", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-attendance-manager-action": "true" },
         body: JSON.stringify(attendanceForm),
       });
       const result = await response.json();
@@ -186,7 +186,7 @@ export default function AttendanceManagerPage() {
       setSelectedDate(result.date);
       setShowAttendanceForm(false);
       setEditingAttendance(false);
-      setMessage(editingAttendance ? "Attendance updated." : "Attendance recorded.");
+      setMessage(result.notificationWarning || (editingAttendance ? "Attendance updated." : "Attendance recorded."));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to record attendance");
     } finally {

@@ -31,6 +31,11 @@ export async function getAttendanceAccessRole() {
   return null;
 }
 
+export async function isAttendanceManagerSession() {
+  const cookieStore = await cookies();
+  return isValidAttendanceManagerAuthToken(cookieStore.get(attendanceManagerAuthCookieName)?.value);
+}
+
 export function validCoordinate(value: unknown, min: number, max: number): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
 }

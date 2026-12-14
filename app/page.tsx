@@ -58,6 +58,7 @@ type Employee = {
   color: string;
 };
 type SalaryBalance = { employeeName: string; remainingSalary: number };
+type AdminNotification = { _id: string; title: string; message: string; createdAt: string; readAt: string | null };
 type ReportPeriodData = {
   payments: Array<{ employeeName: string; amount: number; date: string; method: string; status: string }>;
   advances: Array<{ employeeName: string; amount: number; date: string; purpose: string; method: string; status: string }>;
@@ -210,6 +211,9 @@ export default function Home() {
   const [expenseRecords, setExpenseRecords] = useState<Array<{ _id: string; category: string; amount: number; date: string; description: string; status: string }>>([]);
   const [savingExpense, setSavingExpense] = useState(false);
   const [auditLogs, setAuditLogs] = useState<Array<{ _id: string; action: string; entity: string; details: string; actor: string; createdAt: string }>>([]);
+  const [notifications, setNotifications] = useState<AdminNotification[]>([]);
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
+  const [notificationError, setNotificationError] = useState("");
   const [settingsForm, setSettingsForm] = useState({ companyName: "Jain Sales Corporation", adminEmail: "", currency: "INR", payrollDay: "30" });
   const [savingSettings, setSavingSettings] = useState(false);
   const totalAmount = (records: Array<{ amount: number }>) => records.reduce((sum, record) => sum + record.amount, 0);
@@ -331,7 +335,6 @@ export default function Home() {
     }, {});
     return Object.entries(totals).map(([name, value]) => ({ name, value: totalPaymentAmount ? Math.round((value / totalPaymentAmount) * 100) : 0 }));
   }, [dashboardPayments, totalPaymentAmount]);
-  const openPanel = (name: string) => setPanel(name);
   const logout = async () => {
     const response = await fetch("/api/auth/logout", { method: "POST" });
     if (!response.ok) {
@@ -344,6 +347,36 @@ export default function Home() {
   const showToast = (message: string) => {
     setToast(message);
     window.setTimeout(() => setToast(null), 3000);
+  };
+  const openPanel = (name: string) => {
+    setPanel(name);
+    if (name !== "Notifications") return;
+    void (async () => {
+      try {
+        const response = await fetch("/api/notifications");
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Unable to load notifications");
+        setNotifications(Array.isArray(result.notifications) ? result.notifications : []);
+        setUnreadNotificationCount(Number(result.unreadCount) || 0);
+        setNotificationError("");
+        if (result.unreadCount > 0) {
+          const readResponse = await fetch("/api/notifications", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ markAllRead: true }),
+          });
+          const readResult = await readResponse.json();
+          if (!readResponse.ok) throw new Error(readResult.error || "Unable to mark notifications as read");
+          setNotifications((current) => current.map((notification) => ({
+            ...notification,
+            readAt: notification.readAt || readResult.readAt,
+          })));
+          setUnreadNotificationCount(0);
+        }
+      } catch (error) {
+        setNotificationError(error instanceof Error ? error.message : "Unable to load notifications");
+      }
+    })();
   };
   const refreshLedger = async () => {
     const response = await fetch(`/api/ledger?month=${encodeURIComponent(selectedLedgerMonth)}`);
@@ -362,6 +395,29 @@ export default function Home() {
       .catch(() => setAuthenticated(false))
       .finally(() => setAuthLoading(false));
   }, []);
+  useEffect(() => {
+    if (!authenticated || panel === "Notifications") return;
+    let isCurrent = true;
+    const refreshNotifications = async () => {
+      try {
+        const response = await fetch("/api/notifications");
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Unable to load notifications");
+        if (!isCurrent) return;
+        setNotifications(Array.isArray(result.notifications) ? result.notifications : []);
+        setUnreadNotificationCount(Number(result.unreadCount) || 0);
+        setNotificationError("");
+      } catch (error) {
+        if (isCurrent) setNotificationError(error instanceof Error ? error.message : "Unable to load notifications");
+      }
+    };
+    void refreshNotifications();
+    const timer = window.setInterval(() => { void refreshNotifications(); }, 15_000);
+    return () => {
+      isCurrent = false;
+      window.clearInterval(timer);
+    };
+  }, [authenticated, panel]);
   useEffect(() => {
     if (!authenticated) return;
     fetch("/api/employees")
@@ -892,7 +948,7 @@ export default function Home() {
       <main className="lg:pl-64">
         <header className="sticky top-0 z-20 flex h-20 items-center justify-between border-b bg-white/95 px-4 backdrop-blur sm:px-8">
           <div className="flex items-center gap-3"><button className="text-slate-500 lg:hidden" onClick={() => setSidebarOpen(true)} aria-label="Open menu"><Menu size={22} /></button><div><p className="text-xs text-slate-400">{new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p><h1 className="text-lg font-semibold">{active}</h1></div></div>
-          <div className="flex items-center gap-3"><div className="flex items-center gap-2 rounded-lg border bg-slate-50 px-3 py-2"><Search size={16} className="text-slate-400" /><input value={query} onChange={(event) => { setQuery(event.target.value); setActive("All employees"); }} placeholder="Search employees..." aria-label="Search employees" className="w-44 bg-transparent text-sm outline-none placeholder:text-slate-400" /></div><button onClick={() => openPanel("Notifications")} className="relative rounded-lg p-2 text-slate-500 hover:bg-slate-50" aria-label="Notifications"><Bell size={19} /><span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-blue-600" /></button><div className="hidden h-8 w-px bg-slate-200 sm:block" /><button onClick={() => openPanel("Account")} className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-50 text-sm font-semibold text-blue-700" aria-label="Open account menu">DJ</button></div>
+          <div className="flex items-center gap-3"><div className="flex items-center gap-2 rounded-lg border bg-slate-50 px-3 py-2"><Search size={16} className="text-slate-400" /><input value={query} onChange={(event) => { setQuery(event.target.value); setActive("All employees"); }} placeholder="Search employees..." aria-label="Search employees" className="w-44 bg-transparent text-sm outline-none placeholder:text-slate-400" /></div><button onClick={() => openPanel("Notifications")} className="relative rounded-lg p-2 text-slate-500 hover:bg-slate-50" aria-label={unreadNotificationCount ? `Notifications, ${unreadNotificationCount} unread` : "Notifications"}><Bell size={19} />{unreadNotificationCount > 0 && <span className="absolute -right-1 -top-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-semibold text-white">{unreadNotificationCount > 9 ? "9+" : unreadNotificationCount}</span>}</button><div className="hidden h-8 w-px bg-slate-200 sm:block" /><button onClick={() => openPanel("Account")} className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-50 text-sm font-semibold text-blue-700" aria-label="Open account menu">DJ</button></div>
         </header>
         <div className={`mx-auto max-w-[1500px] p-4 sm:p-8 ${active === "Dashboard" ? "" : "hidden"}`}>
           <div className="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
@@ -1408,7 +1464,7 @@ export default function Home() {
         </div>
       )}
       {showPayroll && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4"><div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl"><div className="flex items-start justify-between"><div><h3 className="text-lg font-semibold">Generate monthly payroll</h3><p className="mt-1 text-sm text-slate-500">Create and save salary payments for this month.</p></div><button onClick={() => setShowPayroll(false)} aria-label="Close dialog" className="text-slate-400"><X size={18} /></button></div><div className="mt-6 rounded-lg border bg-slate-50 p-4"><div className="flex justify-between text-sm"><span className="text-slate-500">Payroll period</span><strong>{payrollMonth}</strong></div><div className="mt-3 flex justify-between text-sm"><span className="text-slate-500">Active employees</span><strong>{allEmployees.length} employees</strong></div><div className="mt-3 flex justify-between text-sm"><span className="text-slate-500">Estimated gross</span><strong>₹{totalSalary.toLocaleString("en-IN")}</strong></div><p className="mt-3 text-xs text-slate-500">Leave deductions and advances already paid will be deducted before payments are created. A second run for this month is blocked.</p></div><label className="mt-5 block text-sm font-medium text-slate-700">Payment method<select value={payrollPaymentMethod} onChange={(event) => setPayrollPaymentMethod(event.target.value)} className="mt-1 w-full rounded-lg border bg-white px-3 py-2 outline-none focus:border-blue-500"><option>Bank transfer</option><option>UPI</option><option>Cash</option></select></label><div className="mt-6 flex justify-end gap-3"><button onClick={() => setShowPayroll(false)} disabled={savingPayroll} className="rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-50">Cancel</button><button onClick={generatePayroll} disabled={savingPayroll || allEmployees.length === 0} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{savingPayroll ? "Creating..." : "Generate records"}</button></div></div></div>}
-      {panel && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4" onClick={() => setPanel(null)}><div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl" onClick={(event) => event.stopPropagation()}><div className="flex items-start justify-between"><div><h3 className="text-lg font-semibold">{panel}</h3><p className="mt-1 text-sm text-slate-500">This workspace is ready for {panel.toLowerCase()}.</p></div><button onClick={() => setPanel(null)} aria-label="Close panel" className="text-slate-400"><X size={18} /></button></div><div className="mt-6 rounded-lg border bg-slate-50 p-4 text-sm text-slate-600">{panel === "Notifications" ? "No new notifications." : panel === "Account" ? "Signed in as Divyansh Jain, Super Admin." : "Use the navigation to continue managing this area."}</div><div className="mt-6 flex justify-end gap-3"><button onClick={() => setPanel(null)} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700">Done</button>{panel === "Account" && <button onClick={logout} className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700">Log out</button>}</div></div></div>}
+      {panel && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4" onClick={() => setPanel(null)}><div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl" onClick={(event) => event.stopPropagation()}><div className="flex items-start justify-between"><div><h3 className="text-lg font-semibold">{panel}</h3><p className="mt-1 text-sm text-slate-500">{panel === "Notifications" ? "Attendance manager updates for your workspace." : `This workspace is ready for ${panel.toLowerCase()}.`}</p></div><button onClick={() => setPanel(null)} aria-label="Close panel" className="text-slate-400"><X size={18} /></button></div><div className="mt-6 max-h-[60vh] space-y-3 overflow-y-auto">{panel === "Notifications" ? <>{notificationError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{notificationError}</p>}{notifications.length === 0 ? <p className="rounded-lg border bg-slate-50 p-4 text-sm text-slate-600">{notificationError ? "Notifications could not be loaded." : "No new notifications."}</p> : notifications.map((notification) => <article key={notification._id} className={`rounded-lg border p-4 ${notification.readAt ? "bg-white" : "border-blue-200 bg-blue-50/50"}`}><div className="flex items-start justify-between gap-3"><div><h4 className="text-sm font-semibold text-slate-900">{notification.title}</h4><p className="mt-1 text-sm text-slate-600">{notification.message}</p><time className="mt-2 block text-xs text-slate-400">{new Date(notification.createdAt).toLocaleString("en-IN")}</time></div>{!notification.readAt && <span className="rounded-full bg-blue-100 px-2 py-1 text-[10px] font-semibold text-blue-700">New</span>}</div></article>)}</> : <div className="rounded-lg border bg-slate-50 p-4 text-sm text-slate-600">{panel === "Account" ? "Signed in as Divyansh Jain, Super Admin." : "Use the navigation to continue managing this area."}</div>}</div><div className="mt-6 flex justify-end gap-3"><button onClick={() => setPanel(null)} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700">Done</button>{panel === "Account" && <button onClick={logout} className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700">Log out</button>}</div></div></div>}
       {selectedEmployee && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4" onClick={() => setSelectedEmployee(null)}><div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl" onClick={(event) => event.stopPropagation()}><div className="flex items-start justify-between"><div><h3 className="text-lg font-semibold">{selectedEmployee.name}</h3><p className="mt-1 text-sm text-slate-500">{selectedEmployee.role}</p></div><button onClick={() => setSelectedEmployee(null)} aria-label="Close employee details" className="text-slate-400"><X size={18} /></button></div><div className="mt-6 grid grid-cols-2 gap-3 rounded-lg border bg-slate-50 p-4 text-sm"><span className="text-slate-500">Phone</span><strong className="text-right">{selectedEmployee.phone || "—"}</strong><span className="text-slate-500">Joining date</span><strong className="text-right">{selectedEmployee.joiningDate || "—"}</strong><span className="text-slate-500">Leave allowance</span><strong className="text-right">{selectedEmployee.totalLeaveAllowance || 0} days</strong><span className="text-slate-500">Unpaid leave</span><strong className="text-right">{selectedEmployee.unpaidLeaveDays || 0} days</strong><span className="text-slate-500">Leave deduction</span><strong className="text-right">₹{(selectedEmployee.leaveDeduction || 0).toLocaleString("en-IN")}</strong><span className="text-slate-500">Net salary</span><strong className="text-right">{selectedEmployee.amount}</strong><span className="text-slate-500">Status</span><strong className="text-right">{selectedEmployee.status}</strong></div><div className="mt-6 flex justify-end"><button onClick={() => setSelectedEmployee(null)} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white">Close</button></div></div></div>}
       {toast && <div role="status" className="fixed bottom-5 right-5 z-[60] rounded-lg bg-slate-900 px-4 py-3 text-sm text-white shadow-lg">{toast}</div>}
     </div>
