@@ -1,6 +1,11 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { authCookieName, isValidAuthToken } from "@/lib/auth";
+import {
+  attendanceManagerAuthCookieName,
+  authCookieName,
+  isValidAttendanceManagerAuthToken,
+  isValidAuthToken,
+} from "@/lib/auth";
 
 const EARTH_RADIUS_METERS = 6_371_000;
 
@@ -17,6 +22,13 @@ export async function requireAdminSession() {
   const cookieStore = await cookies();
   if (isValidAuthToken(cookieStore.get(authCookieName)?.value)) return null;
   return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+}
+
+export async function getAttendanceAccessRole() {
+  const cookieStore = await cookies();
+  if (isValidAuthToken(cookieStore.get(authCookieName)?.value)) return "admin";
+  if (isValidAttendanceManagerAuthToken(cookieStore.get(attendanceManagerAuthCookieName)?.value)) return "manager";
+  return null;
 }
 
 export function validCoordinate(value: unknown, min: number, max: number): value is number {

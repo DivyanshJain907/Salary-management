@@ -4,15 +4,19 @@ import { authCookieName, isValidAuthToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
 import { getDatePrefixFilter, getRequestedMonth } from "@/lib/month-filter";
 import { Attendance } from "@/models/Attendance";
-import { requireAdminSession } from "@/lib/attendance";
+import { getAttendanceAccessRole } from "@/lib/attendance";
+import { Employee } from "@/models/Employee";
 
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
-  const denied = await requireAdminSession();
-  if (denied) return denied;
+  const role = await getAttendanceAccessRole();
+  if (!role) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
   const { month, valid } = getRequestedMonth(request);
   if (!valid) return NextResponse.json({ error: "Month must use the YYYY-MM format" }, { status: 400 });
+  if (role === "manager" && !month) {
+    return NextResponse.json({ error: "A month is required to load attendance" }, { status: 400 });
+  }
   try {
     await connectToDatabase();
     const query = Attendance.find(month ? getDatePrefixFilter(month) : {}).sort({ date: -1, createdAt: -1 });
@@ -26,8 +30,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const denied = await requireAdminSession();
-  if (denied) return denied;
+  const role = await getAttendanceAccessRole();
+  if (!role) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
   try {
     const body = await request.json();
     const employeeName = typeof body.employeeName === "string" ? body.employeeName.trim() : "";
@@ -41,6 +45,9 @@ export async function POST(request: Request) {
     }
 
     await connectToDatabase();
+    if (role === "manager" && !await Employee.exists({ name: employeeName })) {
+      return NextResponse.json({ error: "Select an existing employee" }, { status: 400 });
+    }
     const filter = { employeeName, date };
     let created = false;
     try {

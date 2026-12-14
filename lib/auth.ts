@@ -3,6 +3,8 @@ import { promisify } from "util";
 
 export const authCookieName = "payroll_session";
 export const employeeAuthCookieName = "employee_session";
+export const attendanceManagerAuthCookieName = "attendance_manager_session";
+export const attendanceManagerSessionSeconds = 60 * 60 * 8;
 const scrypt = promisify(nodeScrypt);
 
 export function getEmployeeSessionSeconds() {
@@ -26,6 +28,34 @@ export function isValidAuthToken(token: string | undefined) {
   const expected = createAuthToken();
   const actualBuffer = Buffer.from(token);
   const expectedBuffer = Buffer.from(expected);
+  return actualBuffer.length === expectedBuffer.length && timingSafeEqual(actualBuffer, expectedBuffer);
+}
+
+export function verifyAttendanceManagerPassword(password: string) {
+  const expected = process.env.ATTENDANCE_MANAGER_PASSWORD;
+  if (!expected) throw new Error("ATTENDANCE_MANAGER_PASSWORD is not configured");
+  const actualBuffer = Buffer.from(password);
+  const expectedBuffer = Buffer.from(expected);
+  return actualBuffer.length === expectedBuffer.length && timingSafeEqual(actualBuffer, expectedBuffer);
+}
+
+export function createAttendanceManagerAuthToken() {
+  const expiresAt = Math.floor(Date.now() / 1000) + attendanceManagerSessionSeconds;
+  const payload = `attendance-manager:${expiresAt}`;
+  const signature = createHmac("sha256", getPassword()).update(payload).digest("hex");
+  return `${expiresAt}.${signature}`;
+}
+
+export function isValidAttendanceManagerAuthToken(token: string | undefined) {
+  if (!token) return false;
+  const parts = token.split(".");
+  if (parts.length !== 2) return false;
+  const [expiresAtText, signature] = parts;
+  const expiresAt = Number(expiresAtText);
+  if (!Number.isInteger(expiresAt) || expiresAt <= Math.floor(Date.now() / 1000) || !signature) return false;
+  const expectedSignature = createHmac("sha256", getPassword()).update(`attendance-manager:${expiresAt}`).digest("hex");
+  const actualBuffer = Buffer.from(signature);
+  const expectedBuffer = Buffer.from(expectedSignature);
   return actualBuffer.length === expectedBuffer.length && timingSafeEqual(actualBuffer, expectedBuffer);
 }
 
