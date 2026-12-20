@@ -17,6 +17,7 @@ import {
   MoreHorizontal,
   Plus,
   ReceiptIndianRupee,
+  RefreshCw,
   Search,
   Settings,
   ShieldCheck,
@@ -60,6 +61,11 @@ type Employee = {
   color: string;
 };
 type SalaryBalance = { employeeName: string; remainingSalary: number };
+type TodayPresenceSummary = {
+  date: string;
+  totalPresent: number;
+  branches: Array<{ branchId: string; name: string; presentCount: number; employeeNames: string[] }>;
+};
 type AdminNotification = { _id: string; title: string; message: string; createdAt: string; readAt: string | null };
 type ReportPeriodData = {
   payments: Array<{ employeeName: string; amount: number; date: string; method: string; status: string }>;
@@ -98,6 +104,7 @@ const navGroups = [
     items: [
       { label: "All employees", icon: Users },
       { label: "Attendance & leave", icon: CalendarDays },
+      { label: "Today's presence", icon: Users },
     ],
   },
   {
@@ -177,6 +184,10 @@ export default function Home() {
   const [editingAttendance, setEditingAttendance] = useState(false);
   const [attendanceForm, setAttendanceForm] = useState({ employeeName: "", date: new Date().toISOString().slice(0, 10), status: "Present", note: "" });
   const [attendanceRecords, setAttendanceRecords] = useState<Array<{ _id: string; employeeName: string; date: string; status: string; note?: string }>>([]);
+  const [todayPresence, setTodayPresence] = useState<TodayPresenceSummary | null>(null);
+  const [todayPresenceLoading, setTodayPresenceLoading] = useState(false);
+  const [todayPresenceError, setTodayPresenceError] = useState("");
+  const [todayPresenceRefresh, setTodayPresenceRefresh] = useState(0);
   const [weeklyOffDay, setWeeklyOffDay] = useState<string | null>(null);
   const [attendanceEmployeeName, setAttendanceEmployeeName] = useState("");
   const [attendanceCalendarMonth, setAttendanceCalendarMonth] = useState(() => getAttendanceMonth(new Date()));
@@ -581,6 +592,25 @@ export default function Home() {
       });
     return () => { isCurrent = false; };
   }, [active, authenticated]);
+  useEffect(() => {
+      if (!authenticated || active !== "Today's presence") return;
+      let isCurrent = true;
+      setTodayPresenceLoading(true);
+      setTodayPresenceError("");
+      fetch("/api/attendance/today-summary")
+        .then(async (response) => {
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error || "Unable to load today's presence");
+          if (isCurrent) setTodayPresence(result as TodayPresenceSummary);
+        })
+        .catch((error) => {
+          if (isCurrent) setTodayPresenceError(error instanceof Error ? error.message : "Unable to load today's presence");
+        })
+        .finally(() => {
+          if (isCurrent) setTodayPresenceLoading(false);
+        });
+      return () => { isCurrent = false; };
+  }, [active, authenticated, todayPresenceRefresh]);
   useEffect(() => {
     if (!authenticated || active !== "Employee ledger") return;
     let isCurrent = true;
@@ -1083,6 +1113,42 @@ export default function Home() {
           </div>
           <div className="border-t p-4"><button onClick={() => setActive("Dashboard")} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Back to dashboard</button></div>
         </div></section>}
+        {active === "Today's presence" && <section className="mx-auto max-w-[1500px] p-4 sm:p-8">
+          <div className="rounded-xl border bg-white shadow-sm shadow-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b p-5 sm:p-6">
+              <div>
+                <h2 className="text-2xl font-semibold">Today&apos;s presence</h2>
+                <p className="mt-1 text-sm text-slate-500">{todayPresence ? new Date(`${todayPresence.date}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) : "Presence across all stores"}</p>
+              </div>
+              <button type="button" onClick={() => setTodayPresenceRefresh((current) => current + 1)} disabled={todayPresenceLoading} className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"><RefreshCw size={15} />Refresh</button>
+            </div>
+            <div className="p-5 sm:p-6">
+              {todayPresenceLoading
+                ? <p role="status" className="py-8 text-center text-sm text-slate-500">Loading today&apos;s presence...</p>
+                : todayPresenceError
+                  ? <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">{todayPresenceError}</div>
+                  : todayPresence && <>
+                    <div className="rounded-xl bg-emerald-50 px-5 py-5 text-center sm:px-8">
+                      <p className="text-sm font-medium text-emerald-800">Present today · all stores</p>
+                      <p className="mt-1 text-4xl font-semibold tracking-tight text-emerald-900">{todayPresence.totalPresent}</p>
+                      <p className="mt-1 text-xs text-emerald-700">people</p>
+                    </div>
+                    {todayPresence.branches.length
+                      ? <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {todayPresence.branches.map((branch) => <div key={branch.branchId} className="rounded-lg border px-4 py-4">
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-sm font-medium text-slate-700">{branch.name}</span>
+                            <span className="shrink-0 text-lg font-semibold text-slate-900">{branch.presentCount} <span className="text-xs font-normal text-slate-500">present</span></span>
+                          </div>
+                          <p className="mt-2 text-sm text-slate-600">{Array.isArray(branch.employeeNames) && branch.employeeNames.length ? branch.employeeNames.join(", ") : "No employees marked present"}</p>
+                        </div>)}
+                      </div>
+                      : <p className="mt-4 text-center text-sm text-slate-500">No stores are configured.</p>}
+                  </>}
+              <div className="mt-5 border-t pt-4"><button onClick={() => setActive("Dashboard")} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Back to dashboard</button></div>
+            </div>
+          </div>
+        </section>}
         {active === "Salary management" && <section className="mx-auto max-w-[1500px] p-4 sm:p-8"><div className="rounded-xl border bg-white p-6 shadow-sm shadow-slate-100 sm:p-8"><div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-blue-600"><ReceiptIndianRupee size={22} /></div><h2 className="mt-5 text-2xl font-semibold">Salary management</h2><p className="mt-2 max-w-xl text-sm text-slate-500">Prepare monthly salaries and review payroll records.</p><div className="mt-8 flex flex-wrap gap-3"><button onClick={() => setShowPayroll(true)} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">Create salary run</button><button onClick={() => setActive("Dashboard")} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Back to dashboard</button></div></div></section>}
         {active === "Advances" && (
           <section className="mx-auto max-w-[1500px] p-4 sm:p-8">
