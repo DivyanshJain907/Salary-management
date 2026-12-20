@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, Loader2, LogOut, MapPin } from "lucide-react";
+import { Camera, ChevronLeft, ChevronRight, Loader2, LogOut, MapPin } from "lucide-react";
 import NextImage from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { browserSupportsWebAuthn, platformAuthenticatorIsAvailable, startAuthentication, startRegistration } from "@simplewebauthn/browser";
@@ -9,7 +9,7 @@ import { getIndiaAttendanceTime, isAttendanceCutoffReached } from "@/lib/attenda
 
 type CaptureState = "idle" | "requesting" | "ready" | "failed";
 type AttendanceHistoryRecord = { date: string; status: string; note?: string };
-type ShiftSchedule = { shiftStart: string; shiftEnd: string; timezone: string };
+type ShiftSchedule = { name: string; shiftStart: string; shiftEnd: string; timezone: string; weeklyOffDay: string | null };
 type WebAuthnDeviceInfo = {
   status: "active" | "pending_approval" | "rejected" | "revoked" | "replaced";
   deviceName: string;
@@ -44,6 +44,7 @@ export default function EmployeeAttendancePage() {
   const [selfieDescriptor, setSelfieDescriptor] = useState<number[]>([]);
   const [attendanceHistory, setAttendanceHistory] = useState<AttendanceHistoryRecord[]>([]);
   const [attendanceHistoryAvailable, setAttendanceHistoryAvailable] = useState(true);
+  const [selectedAttendanceMonth, setSelectedAttendanceMonth] = useState(() => getIndiaAttendanceTime().date.slice(0, 7));
   const [canCheckIn, setCanCheckIn] = useState(false);
   const [canCheckOut, setCanCheckOut] = useState(false);
   const [shiftSchedule, setShiftSchedule] = useState<ShiftSchedule | null>(null);
@@ -80,9 +81,11 @@ export default function EmployeeAttendancePage() {
           setCanCheckIn(result.canCheckIn !== false);
           setCanCheckOut(result.canCheckOut === true);
           setShiftSchedule(result.branch ? {
+            name: result.branch.name,
             shiftStart: result.branch.shiftStart,
             shiftEnd: result.branch.shiftEnd,
             timezone: result.branch.timezone,
+            weeklyOffDay: result.branch.weeklyOffDay || null,
           } : null);
           setShiftStarted(result.shiftStarted === true);
           setCutoffReached(isAttendanceCutoffReached());
@@ -110,7 +113,7 @@ export default function EmployeeAttendancePage() {
       if ((!dayChanged && !cutoffRefreshDue && !periodicRefreshDue) || refreshing) return;
       refreshing = true;
       try {
-        const response = await fetch("/api/attendance/employee");
+        const response = await fetch(`/api/attendance/employee?month=${encodeURIComponent(selectedAttendanceMonth)}`);
         if (!response.ok) throw new Error("Unable to refresh today's attendance status");
         const result = await response.json();
         setAttendanceHistory(Array.isArray(result.attendanceHistory) ? result.attendanceHistory : []);
@@ -118,9 +121,11 @@ export default function EmployeeAttendancePage() {
         setCanCheckIn(result.canCheckIn !== false);
         setCanCheckOut(result.canCheckOut === true);
         setShiftSchedule(result.branch ? {
+          name: result.branch.name,
           shiftStart: result.branch.shiftStart,
           shiftEnd: result.branch.shiftEnd,
           timezone: result.branch.timezone,
+          weeklyOffDay: result.branch.weeklyOffDay || null,
         } : null);
         setShiftStarted(result.shiftStarted === true);
         setWebAuthnDevice(result.webAuthnDevice || null);
@@ -138,7 +143,22 @@ export default function EmployeeAttendancePage() {
       void refreshAttendanceStatus().catch(() => setEmployeeMessage("Unable to refresh today's attendance status."));
     }, 30_000);
     return () => window.clearInterval(timer);
-  }, [authenticated]);
+  }, [authenticated, selectedAttendanceMonth]);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    let current = true;
+    fetch(`/api/attendance/employee?month=${encodeURIComponent(selectedAttendanceMonth)}`)
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Unable to load attendance history");
+        if (current) setAttendanceHistory(Array.isArray(result.attendanceHistory) ? result.attendanceHistory : []);
+      })
+      .catch((error) => {
+        if (current) setEmployeeMessage(error instanceof Error ? error.message : "Unable to load attendance history");
+      });
+    return () => { current = false; };
+  }, [authenticated, selectedAttendanceMonth]);
 
   const login = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -156,7 +176,7 @@ export default function EmployeeAttendancePage() {
       setEmployeeName(result.name);
       setLoginPassword("");
       try {
-        const profileResponse = await fetch("/api/attendance/employee");
+        const profileResponse = await fetch(`/api/attendance/employee?month=${encodeURIComponent(selectedAttendanceMonth)}`);
         if (!profileResponse.ok) throw new Error("Unable to load attendance history");
         const profile = await profileResponse.json();
         setAttendanceHistory(Array.isArray(profile.attendanceHistory) ? profile.attendanceHistory : []);
@@ -164,9 +184,11 @@ export default function EmployeeAttendancePage() {
         setCanCheckIn(profile.canCheckIn !== false);
         setCanCheckOut(profile.canCheckOut === true);
         setShiftSchedule(profile.branch ? {
+          name: profile.branch.name,
           shiftStart: profile.branch.shiftStart,
           shiftEnd: profile.branch.shiftEnd,
           timezone: profile.branch.timezone,
+          weeklyOffDay: profile.branch.weeklyOffDay || null,
         } : null);
         setShiftStarted(profile.shiftStarted === true);
         setCutoffReached(isAttendanceCutoffReached());
@@ -344,7 +366,9 @@ export default function EmployeeAttendancePage() {
           status: result.attendanceRecord.status === "Leave" ? "Absent" : result.attendanceRecord.status,
           note: result.attendanceRecord.note,
         };
-        setAttendanceHistory((current) => [record, ...current.filter((item) => item.date !== record.date)]);
+        if (selectedAttendanceMonth === record.date.slice(0, 7)) {
+          setAttendanceHistory((current) => [record, ...current.filter((item) => item.date !== record.date)]);
+        }
       }
       if (eventType === "check_in") setCanCheckIn(false);
       setCanCheckOut(eventType === "check_in");
@@ -443,18 +467,20 @@ export default function EmployeeAttendancePage() {
   };
 
   const currentAttendanceDate = getIndiaAttendanceTime().date;
-  const [calendarYearText, calendarMonthText] = currentAttendanceDate.split("-");
+  const [calendarYearText, calendarMonthText] = selectedAttendanceMonth.split("-");
   const calendarYear = Number(calendarYearText);
   const calendarMonthIndex = Number(calendarMonthText) - 1;
   const calendarMonthStart = new Date(Date.UTC(calendarYear, calendarMonthIndex, 1));
   const calendarWeekdayOffset = calendarMonthStart.getUTCDay();
   const calendarDaysInMonth = new Date(Date.UTC(calendarYear, calendarMonthIndex + 1, 0)).getUTCDate();
-  const calendarMonthLabel = new Intl.DateTimeFormat("en-IN", {
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(calendarMonthStart);
   const attendanceByDate = new Map(attendanceHistory.map((record) => [record.date, record]));
+  const currentAttendanceMonth = currentAttendanceDate.slice(0, 7);
+  const selectedMonthDate = new Date(Date.UTC(calendarYear, calendarMonthIndex, 1));
+  const canGoToNextMonth = selectedAttendanceMonth < currentAttendanceMonth;
+  const changeAttendanceMonth = (amount: number) => {
+    const nextMonth = new Date(Date.UTC(calendarYear, calendarMonthIndex + amount, 1));
+    setSelectedAttendanceMonth(`${nextMonth.getUTCFullYear()}-${String(nextMonth.getUTCMonth() + 1).padStart(2, "0")}`);
+  };
 
   return (
     <main className="min-h-[100dvh] bg-slate-50 px-3 py-4 text-slate-900 sm:px-6 sm:py-6">
@@ -464,7 +490,7 @@ export default function EmployeeAttendancePage() {
           <h1 className="mt-1 text-2xl font-semibold">Attendance</h1>
           <p className="mt-1 text-sm text-slate-500">
             {shiftSchedule
-              ? `Shift: ${formatShiftTime(shiftSchedule.shiftStart)} - ${formatShiftTime(shiftSchedule.shiftEnd)} · ${shiftSchedule.timezone}`
+              ? `${shiftSchedule.name} · Shift: ${formatShiftTime(shiftSchedule.shiftStart)} - ${formatShiftTime(shiftSchedule.shiftEnd)} · ${shiftSchedule.timezone}`
               : authenticated ? "Shift schedule unavailable" : "Sign in to view your shift schedule"}
             {employeeName ? ` · ${employeeName}` : ""}
           </p>
@@ -541,8 +567,12 @@ export default function EmployeeAttendancePage() {
         </section>}
         {authenticated && <section className="mt-4 rounded-xl border bg-white p-5 shadow-sm">
           <div className="flex items-center justify-between gap-3">
-            <h2 className="font-semibold">My attendance this month</h2>
-            <span className="text-sm font-medium text-slate-500">{calendarMonthLabel}</span>
+            <h2 className="font-semibold">My attendance</h2>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => changeAttendanceMonth(-1)} aria-label="View previous month" className="rounded-md border p-1.5 text-slate-600 hover:bg-slate-50"><ChevronLeft size={17} /></button>
+              <span className="min-w-28 text-center text-sm font-medium text-slate-500">{new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric", timeZone: "UTC" }).format(selectedMonthDate)}</span>
+              <button type="button" onClick={() => changeAttendanceMonth(1)} aria-label="View next month" disabled={!canGoToNextMonth} className="rounded-md border p-1.5 text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"><ChevronRight size={17} /></button>
+            </div>
           </div>
           {!attendanceHistoryAvailable
             ? <p className="mt-3 text-sm text-slate-500">Attendance history is unavailable because this employee name is shared by multiple accounts. Ask an administrator to review the employee records.</p>
@@ -555,23 +585,31 @@ export default function EmployeeAttendancePage() {
                   const date = `${calendarYearText}-${calendarMonthText}-${String(day).padStart(2, "0")}`;
                   const record = attendanceByDate.get(date);
                   const isToday = date === currentAttendanceDate;
+                  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+                  const weekdayName = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][weekday];
+                  const isStoreClosed = shiftSchedule?.weeklyOffDay === weekdayName;
                   const present = record?.status === "Present";
                   return <div
                     key={date}
-                    aria-label={`${date}: ${record?.status || "No record"}`}
-                    title={record?.note || undefined}
+                    aria-label={`${date}: ${record?.status || (isStoreClosed ? "Store closed" : "No record")}`}
+                    title={record?.note || (isStoreClosed ? "Store closed" : undefined)}
                     className={`flex min-h-20 min-w-0 flex-col items-center rounded-lg border p-1 text-center sm:min-h-24 sm:p-2 ${
                       present
                         ? "border-emerald-200 bg-emerald-50"
                         : record
                           ? "border-rose-200 bg-rose-50"
+                          : isStoreClosed
+                            ? "border-amber-200 bg-amber-50"
                           : "border-slate-100 bg-slate-50"
                     } ${isToday ? "ring-2 ring-blue-500 ring-offset-1" : ""}`}
                   >
                     <span className={`text-xs font-semibold ${isToday ? "text-blue-700" : "text-slate-700"}`}>{day}</span>
                     {record
                       ? <span className={`mt-1 text-[10px] font-semibold leading-tight sm:text-xs ${present ? "text-emerald-800" : "text-rose-800"}`}>{present ? "Present" : "Absent"}</span>
-                      : <span className="mt-1 text-[10px] text-slate-300">—</span>}
+                      : isStoreClosed
+                        ? <span className="mt-1 text-[10px] font-semibold leading-tight text-amber-800 sm:text-xs">Store closed</span>
+                        : <span className="mt-1 text-[10px] text-slate-300">—</span>}
+                    {record && isStoreClosed && <span className="mt-1 text-[9px] font-medium text-amber-800">Store closed</span>}
                     {record?.note && <span className="mt-1 w-full truncate text-[9px] leading-tight text-slate-500">{record.note}</span>}
                   </div>;
                 })}
@@ -580,6 +618,7 @@ export default function EmployeeAttendancePage() {
               <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 border-t pt-3 text-xs text-slate-600">
                 <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-200" />Present</span>
                 <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-rose-200" />Absent</span>
+                <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-amber-200" />Store closed</span>
                 <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-slate-200" />No record</span>
               </div>
             </>}

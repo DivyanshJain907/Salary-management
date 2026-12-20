@@ -3,10 +3,12 @@ import { cookies } from "next/headers";
 import { authCookieName, isValidAuthToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
 import { getDatePrefixFilter, getRequestedMonth } from "@/lib/month-filter";
-import { Attendance } from "@/models/Attendance";
+import { Attendance, ensureAttendanceIndexes } from "@/models/Attendance";
 import { getAttendanceAccessRole, isAttendanceManagerSession } from "@/lib/attendance";
 import { Employee } from "@/models/Employee";
 import { AdminNotification } from "@/models/AdminNotification";
+import { AttendanceBranch } from "@/models/AttendanceBranch";
+import { Types } from "mongoose";
 
 export const runtime = "nodejs";
 
@@ -20,7 +22,11 @@ export async function GET(request: Request) {
   }
   try {
     await connectToDatabase();
-    const query = Attendance.find(month ? getDatePrefixFilter(month) : {}).sort({ date: -1, createdAt: -1 });
+    await ensureAttendanceIndexes();
+    const branchId = new URL(request.url).searchParams.get("branchId");
+    const filter: Record<string, unknown> = month ? getDatePrefixFilter(month) : {};
+    if (branchId && Types.ObjectId.isValid(branchId)) filter.branchId = branchId;
+    const query = Attendance.find(filter).sort({ date: -1, createdAt: -1 });
     if (!month) query.limit(100);
     const records = await query.lean();
     return NextResponse.json(records);
@@ -42,16 +48,28 @@ export async function POST(request: Request) {
     const requestedStatus = body.status;
     const status = requestedStatus === "Leave" ? "Absent" : requestedStatus;
     const note = typeof body.note === "string" ? body.note.trim() : "";
+    const branchId = typeof body.branchId === "string" && Types.ObjectId.isValid(body.branchId) ? body.branchId : null;
 
     if (!employeeName || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !["Present", "Absent"].includes(status)) {
       return NextResponse.json({ error: "Employee, date, and status must be Present or Absent" }, { status: 400 });
     }
 
     await connectToDatabase();
+    await ensureAttendanceIndexes();
     if (managerAction && !await Employee.exists({ name: employeeName })) {
       return NextResponse.json({ error: "Select an existing employee" }, { status: 400 });
     }
-    const filter = { employeeName, date };
+    let branch = null;
+    if (branchId) {
+      branch = await AttendanceBranch.findById(branchId).select("name enabled").lean<{ _id: Types.ObjectId; name: string; enabled: boolean } | null>();
+      if (!branch) return NextResponse.json({ error: "Selected branch was not found" }, { status: 400 });
+    }
+    if (!branch) {
+      branch = await AttendanceBranch.findOne({ enabled: true }).select("name enabled").lean<{ _id: Types.ObjectId; name: string; enabled: boolean } | null>();
+    }
+    const resolvedBranchId = branchId || (branch as { _id?: Types.ObjectId } | null)?._id || null;
+    const filter: Record<string, unknown> = { employeeName, date };
+    if (resolvedBranchId) filter.branchId = resolvedBranchId;
     const previousRecord = managerAction
       ? await Attendance.findOne(filter).select("status note").lean<{ status: string; note?: string } | null>()
       : null;
@@ -64,13 +82,13 @@ export async function POST(request: Request) {
     try {
       const update = await Attendance.updateOne(
         filter,
-        { $set: { status, note } },
+        { $set: { status, note, ...(resolvedBranchId ? { branchId: resolvedBranchId, branchName: branch?.name || "" } : {}) } },
         { upsert: true, runValidators: true },
       );
       created = update.upsertedCount > 0;
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === 11000)) throw error;
-      const update = await Attendance.updateOne(filter, { $set: { status, note } }, { runValidators: true });
+      const update = await Attendance.updateOne(filter, { $set: { status, note, ...(resolvedBranchId ? { branchId: resolvedBranchId, branchName: branch?.name || "" } : {}) } }, { runValidators: true });
       if (update.matchedCount === 0) throw error;
     }
     const record = await Attendance.findOne(filter).lean();

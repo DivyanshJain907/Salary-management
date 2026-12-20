@@ -1,6 +1,6 @@
 import { connectToDatabase } from "@/lib/mongodb";
 import { AttendanceBranch } from "@/models/AttendanceBranch";
-import { Attendance } from "@/models/Attendance";
+import { Attendance, ensureAttendanceIndexes } from "@/models/Attendance";
 import { Employee } from "@/models/Employee";
 import { getIndiaAttendanceTime, isAttendanceCutoffReached } from "@/lib/attendance-time";
 
@@ -28,22 +28,15 @@ function isDuplicateKeyError(error: unknown) {
 
 async function createMissingAbsences(attendanceDate: string, now: Date): Promise<AutoAbsenceResult> {
   await connectToDatabase();
-  const branch = await AttendanceBranch.findOne().select("weeklyOffDay").lean<{ weeklyOffDay?: string | null } | null>();
+  await ensureAttendanceIndexes();
+  const branches = await AttendanceBranch.find({ enabled: true }).select("_id name weeklyOffDay").lean<Array<{ _id: unknown; name: string; weeklyOffDay?: string | null }>>();
   const weekday = new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Kolkata",
     weekday: "long",
   }).format(now);
-  if (branch?.weeklyOffDay === weekday) {
-    return {
-      attendanceDate,
-      markedAbsent: 0,
-      alreadyRecorded: 0,
-      skippedDuplicateNames: 0,
-      skippedWeeklyOff: true,
-    };
-  }
+  if (branches.length === 0) return { attendanceDate, markedAbsent: 0, alreadyRecorded: 0, skippedDuplicateNames: 0, skippedWeeklyOff: true };
 
-  const employees = await Employee.find().select("name").lean<Array<{ name: string }>>();
+  const employees = await Employee.find().select("name primaryBranchId assignedBranchIds").lean<Array<{ name: string; primaryBranchId?: unknown; assignedBranchIds?: unknown[] }>>();
   const nameCounts = new Map<string, number>();
   for (const employee of employees) {
     const name = employee.name.trim();
@@ -53,29 +46,43 @@ async function createMissingAbsences(attendanceDate: string, now: Date): Promise
   const skippedDuplicateNames = [...nameCounts.values()].filter((count) => count > 1).length;
   let markedAbsent = 0;
   let alreadyRecorded = 0;
+  let skippedWeeklyOff = true;
 
-  for (const [employeeName, count] of nameCounts) {
-    if (count > 1) continue;
-    try {
-      const result = await Attendance.updateOne(
-        { employeeName, date: attendanceDate },
-        {
-          $setOnInsert: {
-            status: "Absent",
-            note: "Automatically marked absent at 11:59 AM IST",
+  for (const branch of branches) {
+    if (branch.weeklyOffDay === weekday) continue;
+    skippedWeeklyOff = false;
+    for (const employee of employees) {
+      const employeeName = employee.name.trim();
+      if (!employeeName || (nameCounts.get(employeeName) || 0) > 1) continue;
+      const branchId = String(branch._id);
+      const primaryBranchId = employee.primaryBranchId ? String(employee.primaryBranchId) : "";
+      const assignedIds = (employee.assignedBranchIds || []).map(String);
+      const matchesBranch = assignedIds.length
+        ? assignedIds.includes(branchId)
+        : (primaryBranchId ? primaryBranchId === branchId : branches[0] && branchId === String(branches[0]._id));
+      if (!matchesBranch) continue;
+      try {
+        const result = await Attendance.updateOne(
+          { employeeName, branchId: branch._id, date: attendanceDate },
+          {
+            $setOnInsert: {
+              status: "Absent",
+              branchName: branch.name,
+              note: "Automatically marked absent at 11:59 AM IST",
+            },
           },
-        },
-        { upsert: true, runValidators: true, timestamps: false },
-      );
-      if (result.upsertedCount > 0) markedAbsent += 1;
-      else alreadyRecorded += 1;
-    } catch (error) {
-      if (!isDuplicateKeyError(error)) throw error;
-      alreadyRecorded += 1;
+          { upsert: true, runValidators: true, timestamps: false },
+        );
+        if (result.upsertedCount > 0) markedAbsent += 1;
+        else alreadyRecorded += 1;
+      } catch (error) {
+        if (!isDuplicateKeyError(error)) throw error;
+        alreadyRecorded += 1;
+      }
     }
   }
 
-  return { attendanceDate, markedAbsent, alreadyRecorded, skippedDuplicateNames, skippedWeeklyOff: false };
+  return { attendanceDate, markedAbsent, alreadyRecorded, skippedDuplicateNames, skippedWeeklyOff };
 }
 
 export async function ensureMissingEmployeesAreAbsent(now = new Date()) {

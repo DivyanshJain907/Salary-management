@@ -29,11 +29,14 @@ export async function GET(request: Request) {
     const payrollMonth = month || getCurrentPayrollMonth();
 
     await connectToDatabase();
+    const branchId = new URL(request.url).searchParams.get("branchId");
+    const attendanceFilter: Record<string, unknown> = getDatePrefixFilter(payrollMonth);
+    if (branchId) attendanceFilter.branchId = branchId;
     const [employees, advances, payments, attendance] = await Promise.all([
       Employee.find().select("name salary totalLeaveAllowance").lean(),
       Advance.find(getDatePrefixFilter(payrollMonth)).select("employeeName amount date purpose method status").sort({ date: -1 }).lean(),
       Payment.find(getDatePrefixFilter(payrollMonth)).select("employeeName amount date method status").sort({ date: -1 }).lean(),
-      Attendance.find(getDatePrefixFilter(payrollMonth)).select("employeeName date status").lean(),
+      Attendance.find(attendanceFilter).select("employeeName date status branchId").lean(),
     ]);
 
     const names = new Set([

@@ -10,6 +10,7 @@ import { AuditLog } from "@/models/AuditLog";
 import { Employee } from "@/models/Employee";
 import { FaceEnrollment } from "@/models/FaceEnrollment";
 import { Payment } from "@/models/Payment";
+import { AttendanceBranch } from "@/models/AttendanceBranch";
 
 export const runtime = "nodejs";
 
@@ -44,13 +45,18 @@ export async function POST(request: Request) {
     const salary = Number(body.salary);
     const joiningDate = typeof body.joiningDate === "string" ? body.joiningDate : "";
     const totalLeaveAllowance = Number(body.totalLeaveAllowance);
+    const primaryBranchId = typeof body.primaryBranchId === "string" && Types.ObjectId.isValid(body.primaryBranchId)
+      ? body.primaryBranchId
+      : null;
 
-    if (!employeeId || !/^[A-Z0-9_-]{2,20}$/.test(employeeId) || !name || !role || !phone || !/^[0-9+\-()\s]{7,20}$/.test(phone) || !Number.isFinite(salary) || salary < 0 || !/^\d{4}-\d{2}-\d{2}$/.test(joiningDate) || !Number.isInteger(totalLeaveAllowance) || totalLeaveAllowance < 0) {
-      return NextResponse.json({ error: "A short employee ID, name, role, phone, salary, joining date, and leave allowance are required" }, { status: 400 });
+    if (!employeeId || !/^[A-Z0-9_-]{2,20}$/.test(employeeId) || !name || !role || !phone || !/^[0-9+\-()\s]{7,20}$/.test(phone) || !Number.isFinite(salary) || salary < 0 || !/^\d{4}-\d{2}-\d{2}$/.test(joiningDate) || !Number.isInteger(totalLeaveAllowance) || totalLeaveAllowance < 0 || !primaryBranchId) {
+      return NextResponse.json({ error: "Employee details and a designated store are required" }, { status: 400 });
     }
-
     await connectToDatabase();
-    const employee = await Employee.create({ employeeId, name, role, phone, whatsappOptIn, salary, joiningDate, totalLeaveAllowance, status: "Pending" });
+    const branchExists = await AttendanceBranch.exists({ _id: primaryBranchId, enabled: true });
+    if (!branchExists) return NextResponse.json({ error: "Choose an enabled store" }, { status: 400 });
+
+    const employee = await Employee.create({ employeeId, name, role, phone, whatsappOptIn, salary, joiningDate, totalLeaveAllowance, primaryBranchId, assignedBranchIds: [primaryBranchId], status: "Pending" });
     return NextResponse.json(employee, { status: 201 });
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === 11000) {
@@ -130,15 +136,20 @@ export async function PUT(request: Request) {
     const joiningDate = typeof body.joiningDate === "string" ? body.joiningDate : "";
     const totalLeaveAllowance = Number(body.totalLeaveAllowance);
     const whatsappOptIn = body.whatsappOptIn === true;
+    const primaryBranchId = typeof body.primaryBranchId === "string" && Types.ObjectId.isValid(body.primaryBranchId)
+      ? body.primaryBranchId
+      : null;
 
-    if (!id || !Types.ObjectId.isValid(id) || !employeeId || !/^[A-Z0-9_-]{2,20}$/.test(employeeId) || !name || !role || !phone || !/^[0-9+\-()\s]{7,20}$/.test(phone) || !Number.isFinite(salary) || salary < 0 || !/^\d{4}-\d{2}-\d{2}$/.test(joiningDate) || !Number.isInteger(totalLeaveAllowance) || totalLeaveAllowance < 0) {
-      return NextResponse.json({ error: "Valid employee details are required" }, { status: 400 });
+    if (!id || !Types.ObjectId.isValid(id) || !employeeId || !/^[A-Z0-9_-]{2,20}$/.test(employeeId) || !name || !role || !phone || !/^[0-9+\-()\s]{7,20}$/.test(phone) || !Number.isFinite(salary) || salary < 0 || !/^\d{4}-\d{2}-\d{2}$/.test(joiningDate) || !Number.isInteger(totalLeaveAllowance) || totalLeaveAllowance < 0 || !primaryBranchId) {
+      return NextResponse.json({ error: "Valid employee details and a designated store are required" }, { status: 400 });
     }
-
     await connectToDatabase();
+    const branchExists = await AttendanceBranch.exists({ _id: primaryBranchId, enabled: true });
+    if (!branchExists) return NextResponse.json({ error: "Choose an enabled store" }, { status: 400 });
+
     const employee = await Employee.findByIdAndUpdate(
       id,
-      { employeeId, name, role, phone, whatsappOptIn, salary, joiningDate, totalLeaveAllowance },
+      { employeeId, name, role, phone, whatsappOptIn, salary, joiningDate, totalLeaveAllowance, primaryBranchId, assignedBranchIds: [primaryBranchId] },
       { new: true, runValidators: true },
     ).lean();
     if (!employee) return NextResponse.json({ error: "Employee not found" }, { status: 404 });

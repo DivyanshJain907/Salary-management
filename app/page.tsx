@@ -49,6 +49,7 @@ type Employee = {
   salary?: number;
   joiningDate?: string;
   totalLeaveAllowance?: number;
+  primaryBranchId?: string | null;
   leaveDays?: number;
   unpaidLeaveDays?: number;
   leaveDeduction?: number;
@@ -169,7 +170,8 @@ export default function Home() {
   const [storedEmployees, setStoredEmployees] = useState<Employee[]>([]);
   const [showEmployeeForm, setShowEmployeeForm] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
-  const [employeeForm, setEmployeeForm] = useState({ employeeId: "", name: "", role: "", phone: "", salary: "", joiningDate: "", totalLeaveAllowance: "", whatsappOptIn: false });
+  const [employeeForm, setEmployeeForm] = useState({ employeeId: "", name: "", role: "", phone: "", salary: "", joiningDate: "", totalLeaveAllowance: "", whatsappOptIn: false, primaryBranchId: "" });
+  const [branches, setBranches] = useState<Array<{ _id: string; name: string }>>([]);
   const [savingEmployee, setSavingEmployee] = useState(false);
   const [showAttendanceForm, setShowAttendanceForm] = useState(false);
   const [editingAttendance, setEditingAttendance] = useState(false);
@@ -421,6 +423,13 @@ export default function Home() {
   }, [authenticated, panel]);
   useEffect(() => {
     if (!authenticated) return;
+    fetch("/api/attendance/branches?all=true")
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Unable to load stores");
+        return response.json();
+      })
+      .then((items) => setBranches(Array.isArray(items) ? items.map((item: { _id: string; name: string }) => ({ _id: item._id, name: item.name })) : []))
+      .catch(() => setBranches([]));
     fetch("/api/employees")
       .then(async (response) => {
         if (!response.ok) throw new Error("Unable to load employees");
@@ -649,7 +658,7 @@ export default function Home() {
         ? current.map((employee) => employee._id === editingEmployee._id ? result : employee)
         : [result, ...current]);
       await refreshLedger();
-      setEmployeeForm({ employeeId: "", name: "", role: "", phone: "", salary: "", joiningDate: "", totalLeaveAllowance: "", whatsappOptIn: false });
+      setEmployeeForm({ employeeId: "", name: "", role: "", phone: "", salary: "", joiningDate: "", totalLeaveAllowance: "", whatsappOptIn: false, primaryBranchId: "" });
       setShowEmployeeForm(false);
       setEditingEmployee(null);
       showToast("Employee saved to MongoDB");
@@ -670,6 +679,7 @@ export default function Home() {
       joiningDate: employee.joiningDate || "",
       totalLeaveAllowance: String(employee.totalLeaveAllowance || ""),
       whatsappOptIn: employee.whatsappOptIn === true,
+      primaryBranchId: employee.primaryBranchId || branches[0]?._id || "",
     });
     setShowEmployeeForm(true);
   };
@@ -1008,7 +1018,14 @@ export default function Home() {
                 </div>
               </>}
         </div>
-        {active === "All employees" && <section className="mx-auto max-w-[1500px] p-4 sm:p-8"><div className="rounded-xl border bg-white shadow-sm shadow-slate-100"><div className="flex flex-col justify-between gap-4 border-b p-6 sm:flex-row sm:items-center"><div><h2 className="text-2xl font-semibold">All employees</h2><p className="mt-1 text-sm text-slate-500">Saved employee records from MongoDB.</p></div><button onClick={() => { setEditingEmployee(null); setEmployeeForm({ employeeId: "", name: "", role: "", phone: "", salary: "", joiningDate: "", totalLeaveAllowance: "", whatsappOptIn: false }); setShowEmployeeForm(true); }} className="flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"><Plus size={16} /> Add employee</button></div><div className="overflow-x-auto"><table className="w-full min-w-[1050px] text-left text-sm"><thead className="bg-slate-50 text-xs font-medium text-slate-500"><tr><th className="px-6 py-3">Employee ID</th><th className="px-6 py-3">Employee</th><th className="px-6 py-3">Phone</th><th className="px-6 py-3">Role</th><th className="px-6 py-3">Joining date</th><th className="px-6 py-3">Leave allowance</th><th className="px-6 py-3">Monthly salary</th><th className="px-6 py-3">Status</th><th className="px-6 py-3">Actions</th></tr></thead><tbody className="divide-y">{filteredEmployees.map((employee) => <tr key={employee._id || employee.name}><td className="px-6 py-4 font-medium text-blue-700">{employee.employeeId || "Not set"}</td><td className="px-6 py-4 font-medium">{employee.name}</td><td className="px-6 py-4 text-slate-500">{employee.phone || "—"}</td><td className="px-6 py-4 text-slate-500">{employee.role}</td><td className="px-6 py-4 text-slate-500">{employee.joiningDate || "—"}</td><td className="px-6 py-4 text-slate-500">{employee.totalLeaveAllowance || 0} days</td><td className="px-6 py-4">{employee.amount}</td><td className="px-6 py-4">{employee.status}</td><td className="px-6 py-4"><div className="flex gap-2"><button type="button" onClick={() => editEmployee(employee)} className="rounded-lg border px-3 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50">Edit</button><button type="button" onClick={() => deleteEmployee(employee)} className="rounded-lg border border-rose-200 px-3 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50">Remove</button></div></td></tr>)}</tbody></table></div><div className="border-t p-4"><button onClick={() => setActive("Dashboard")} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Back to dashboard</button></div></div></section>}
+        {active === "All employees" && <section className="mx-auto max-w-[1500px] p-4 sm:p-8">
+          <div className="rounded-xl border bg-white shadow-sm shadow-slate-100">
+            <div className="flex flex-col justify-between gap-4 border-b p-6 sm:flex-row sm:items-center">
+              <div><h2 className="text-2xl font-semibold">All employees</h2><p className="mt-1 text-sm text-slate-500">Saved employee records from MongoDB.</p></div>
+              <button onClick={() => { setEditingEmployee(null); setEmployeeForm({ employeeId: "", name: "", role: "", phone: "", salary: "", joiningDate: "", totalLeaveAllowance: "", whatsappOptIn: false, primaryBranchId: branches[0]?._id || "" }); setShowEmployeeForm(true); }} className="flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"><Plus size={16} /> Add employee</button>
+            </div>
+            <div className="overflow-x-auto">
+<table className="w-full min-w-[1050px] text-left text-sm"><thead className="bg-slate-50 text-xs font-medium text-slate-500"><tr><th className="px-6 py-3">Employee ID</th><th className="px-6 py-3">Employee</th><th className="px-6 py-3">Phone</th><th className="px-6 py-3">Role</th><th className="px-6 py-3">Joining date</th><th className="px-6 py-3">Leave allowance</th><th className="px-6 py-3">Monthly salary</th><th className="px-6 py-3">Status</th><th className="px-6 py-3">Actions</th></tr></thead><tbody className="divide-y">{filteredEmployees.map((employee) => <tr key={employee._id || employee.name}><td className="px-6 py-4 font-medium text-blue-700">{employee.employeeId || "Not set"}</td><td className="px-6 py-4 font-medium">{employee.name}</td><td className="px-6 py-4 text-slate-500">{employee.phone || "—"}</td><td className="px-6 py-4 text-slate-500">{employee.role}</td><td className="px-6 py-4 text-slate-500">{employee.joiningDate || "—"}</td><td className="px-6 py-4 text-slate-500">{employee.totalLeaveAllowance || 0} days</td><td className="px-6 py-4">{employee.amount}</td><td className="px-6 py-4">{employee.status}</td><td className="px-6 py-4"><div className="flex gap-2"><button type="button" onClick={() => editEmployee(employee)} className="rounded-lg border px-3 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50">Edit</button><button type="button" onClick={() => deleteEmployee(employee)} className="rounded-lg border border-rose-200 px-3 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50">Remove</button></div></td></tr>)}</tbody></table></div><div className="border-t p-4"><button onClick={() => setActive("Dashboard")} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Back to dashboard</button></div></div></section>}
         {active === "Attendance & leave" && <section className="mx-auto max-w-[1500px] p-4 sm:p-8"><div className="rounded-xl border bg-white shadow-sm shadow-slate-100">
           <div className="flex flex-col justify-between gap-4 border-b p-5 sm:flex-row sm:items-center sm:p-6">
             <div><h2 className="text-2xl font-semibold">Attendance & leave</h2><p className="mt-1 text-sm text-slate-500">Select an employee and click a date to view attendance details.</p></div>
@@ -1451,6 +1468,14 @@ export default function Home() {
                   Leave allowance
                   <input required min="0" step="1" type="number" value={employeeForm.totalLeaveAllowance} onChange={(event) => setEmployeeForm({ ...employeeForm, totalLeaveAllowance: event.target.value })} className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
                   <span className="mt-1 block text-xs font-normal text-slate-500">Allowed leave days for this employee.</span>
+                </label>
+                <label className="block text-sm font-medium text-slate-700 sm:col-span-2">
+                  Designated store
+                  <select required value={employeeForm.primaryBranchId} onChange={(event) => setEmployeeForm({ ...employeeForm, primaryBranchId: event.target.value })} className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100">
+                    <option value="" disabled>Select the employee&apos;s store</option>
+                    {branches.map((branch) => <option key={branch._id} value={branch._id}>{branch.name}</option>)}
+                  </select>
+                  {branches.length === 0 && <span className="mt-1 block text-xs font-normal text-rose-600">Create a store in Attendance settings before adding employees.</span>}
                 </label>
                 <label className="flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-sm text-slate-700 sm:col-span-2">
                   <input type="checkbox" checked={employeeForm.whatsappOptIn} onChange={(event) => setEmployeeForm({ ...employeeForm, whatsappOptIn: event.target.checked })} className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-blue-600 focus:ring-blue-500" />

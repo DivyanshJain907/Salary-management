@@ -4,7 +4,7 @@ import { employeeAuthCookieName, getEmployeeIdFromAuthToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
 import { AttendanceBranch } from "@/models/AttendanceBranch";
 import { AttendanceEvent } from "@/models/AttendanceEvent";
-import { Attendance } from "@/models/Attendance";
+import { Attendance, ensureAttendanceIndexes } from "@/models/Attendance";
 import { Employee } from "@/models/Employee";
 import { AttendanceVerification } from "@/models/AttendanceVerification";
 import { FaceEnrollment } from "@/models/FaceEnrollment";
@@ -17,26 +17,36 @@ import { randomUUID } from "crypto";
 import { Types } from "mongoose";
 import { sendVerifiedAttendanceWhatsapp } from "@/lib/whatsapp";
 import { getIndiaAttendanceTime, hasShiftStarted, isAttendanceCutoffReached } from "@/lib/attendance-time";
+import { getRequestedMonth } from "@/lib/month-filter";
 
 export const runtime = "nodejs";
 
-export async function GET() {
+export async function GET(request: Request) {
   const cookieStore = await cookies();
   const employeeId = getEmployeeIdFromAuthToken(cookieStore.get(employeeAuthCookieName)?.value);
   if (!employeeId) return NextResponse.json({ error: "Employee authentication required" }, { status: 401 });
+  const { month, valid } = getRequestedMonth(request);
+  if (!valid) return NextResponse.json({ error: "Month must use the YYYY-MM format" }, { status: 400 });
   await connectToDatabase();
   await ensureMissingEmployeesAreAbsent();
-  const [employee, branch, events, devices] = await Promise.all([
-    Employee.findById(employeeId).select("name role employeeId").lean<{ name: string; role?: string; employeeId?: string } | null>(),
-    AttendanceBranch.findOne({ enabled: true })
-      .lean<{ shiftStart: string; shiftEnd: string; timezone: string } | null>(),
+  const [employee, events, devices] = await Promise.all([
+    Employee.findById(employeeId).select("name role employeeId primaryBranchId assignedBranchIds").lean<{ name: string; role?: string; employeeId?: string; primaryBranchId?: Types.ObjectId | null; assignedBranchIds?: Types.ObjectId[] } | null>(),
     AttendanceEvent.find({ employeeId }).sort({ occurredAt: -1 }).limit(20).lean(),
     WebAuthnDevice.find({ employeeId })
       .select("status deviceName credentialDeviceType credentialBackedUp createdAt approvedAt")
       .sort({ createdAt: -1 })
       .lean(),
   ]);
+  const assignedBranchIds = (employee?.assignedBranchIds || []).map(String);
+  const preferredBranchId = employee?.primaryBranchId
+    ? String(employee.primaryBranchId)
+    : assignedBranchIds[0] || null;
+  const branchFilter: Record<string, unknown> = { enabled: true };
+  if (preferredBranchId && Types.ObjectId.isValid(preferredBranchId)) branchFilter._id = preferredBranchId;
+  const branch = await AttendanceBranch.findOne(branchFilter)
+    .lean<{ _id: Types.ObjectId; name: string; shiftStart: string; shiftEnd: string; timezone: string; weeklyOffDay?: string | null } | null>();
   const attendanceDate = getIndiaAttendanceTime().date;
+  const attendanceHistoryMonth = month || attendanceDate.slice(0, 7);
   const attendanceDayStart = new Date(`${attendanceDate}T00:00:00+05:30`);
   const [attendanceHistoryAvailable, latestVerifiedAttendanceEvent] = await Promise.all([
     employee
@@ -47,6 +57,7 @@ export async function GET() {
       eventType: { $in: ["check_in", "check_out"] },
       status: "verified",
       occurredAt: { $gte: attendanceDayStart },
+      ...(branch ? { branchId: branch._id } : {}),
     }).sort({ occurredAt: -1 }).select("eventType").lean<{ eventType: string } | null>(),
   ]);
   const adminMarkedPresent = attendanceHistoryAvailable && employee
@@ -54,12 +65,13 @@ export async function GET() {
       employeeName: employee.name,
       date: attendanceDate,
       status: "Present",
+      ...(branch ? { branchId: branch._id } : {}),
     }))
     : false;
   const attendanceHistory = attendanceHistoryAvailable && employee
     ? await Attendance.find({
       employeeName: employee.name,
-      date: { $regex: `^${attendanceDate.slice(0, 7)}` },
+      date: { $regex: `^${attendanceHistoryMonth}` },
     }).sort({ date: -1 }).limit(31).lean()
     : [];
   const shiftStarted = !branch || hasShiftStarted(branch.shiftStart, branch.shiftEnd, branch.timezone);
@@ -100,14 +112,21 @@ export async function POST(request: Request) {
   }
   try {
     await connectToDatabase();
+    await ensureAttendanceIndexes();
     const employee = await Employee.findById(employeeId)
-      .select("name phone whatsappOptIn")
-      .lean<{ name: string; phone?: string; whatsappOptIn?: boolean } | null>();
+      .select("name phone whatsappOptIn primaryBranchId assignedBranchIds")
+      .lean<{ name: string; phone?: string; whatsappOptIn?: boolean; primaryBranchId?: Types.ObjectId | null; assignedBranchIds?: Types.ObjectId[] } | null>();
     if (!employee) return NextResponse.json({ error: "Employee record not found" }, { status: 404 });
     const body = await request.json();
     const eventType = body.eventType === "check_out" ? "check_out" : "check_in";
+    const assignedBranchIds = (employee.assignedBranchIds || []).map(String);
+    const assignedBranchId = employee.primaryBranchId
+      ? String(employee.primaryBranchId)
+      : assignedBranchIds[0] || null;
     if (eventType === "check_in") {
-      const branch = await AttendanceBranch.findOne({ enabled: true })
+      const branchFilter: Record<string, unknown> = { enabled: true };
+      if (assignedBranchId && Types.ObjectId.isValid(assignedBranchId)) branchFilter._id = assignedBranchId;
+      const branch = await AttendanceBranch.findOne(branchFilter)
         .select("shiftStart shiftEnd timezone")
         .lean<{ shiftStart: string; shiftEnd: string; timezone: string } | null>();
       if (branch && !hasShiftStarted(branch.shiftStart, branch.shiftEnd, branch.timezone)) {
@@ -125,6 +144,7 @@ export async function POST(request: Request) {
         eventType: { $in: ["check_in", "check_out"] },
         status: "verified",
         occurredAt: { $gte: attendanceDayStart },
+        ...(assignedBranchId && Types.ObjectId.isValid(assignedBranchId) ? { branchId: assignedBranchId } : {}),
       }).sort({ occurredAt: -1 }).select("eventType").lean<{ eventType: string } | null>(),
       Employee.countDocuments({ name: employee.name }).then((count) => count === 1),
     ]);
@@ -132,6 +152,7 @@ export async function POST(request: Request) {
       employeeName: employee.name,
       date: attendanceDate,
       status: "Present",
+      ...(assignedBranchId && Types.ObjectId.isValid(assignedBranchId) ? { branchId: assignedBranchId } : {}),
     });
     if (eventType === "check_in" && (latestVerifiedAttendanceEvent || adminMarkedPresent)) {
       return NextResponse.json({ error: "A verified check-in has already been recorded today." }, { status: 409 });
@@ -189,8 +210,11 @@ export async function POST(request: Request) {
     const selfieBuffer = Buffer.from(selfieMatch[2], "base64");
     if (selfieBuffer.length < 10_000 || selfieBuffer.length > 5 * 1024 * 1024) return NextResponse.json({ error: "Selfie image is missing or too large" }, { status: 400 });
 
-    const branch = await AttendanceBranch.findOne({ enabled: true }).lean<{
+    const branchFilter: Record<string, unknown> = { enabled: true };
+    if (assignedBranchId && Types.ObjectId.isValid(assignedBranchId)) branchFilter._id = assignedBranchId;
+    const branch = await AttendanceBranch.findOne(branchFilter).lean<{
       _id: Types.ObjectId;
+      name: string;
       latitude: number | null;
       longitude: number | null;
       radiusMeters: number;
@@ -298,6 +322,7 @@ export async function POST(request: Request) {
         eventType: "check_in",
         status: "verified",
         occurredAt: { $gte: attendanceDayStart },
+        ...(assignedBranchId && Types.ObjectId.isValid(assignedBranchId) ? { branchId: assignedBranchId } : {}),
       });
       if (existingCheckIn) {
         return NextResponse.json({ error: "A verified check-in has already been recorded today." }, { status: 409 });
@@ -348,10 +373,17 @@ export async function POST(request: Request) {
       let savedAttendance;
       try {
         savedAttendance = await Attendance.findOneAndUpdate(
-          { employeeName: employee.name, date: attendanceDate, status: { $ne: "Absent" } },
+          {
+            employeeName: employee.name,
+            date: attendanceDate,
+            ...(branch._id ? { branchId: branch._id } : {}),
+            status: { $ne: "Absent" },
+          },
           {
             $set: {
               status: "Present",
+              branchId: branch._id,
+              branchName: branch.name,
               note: `GPS and face verified check-in at ${checkedInTime} IST`,
             },
           },
@@ -359,7 +391,11 @@ export async function POST(request: Request) {
         );
       } catch (error) {
         if (!(typeof error === "object" && error !== null && "code" in error && error.code === 11000)) throw error;
-        savedAttendance = await Attendance.findOne({ employeeName: employee.name, date: attendanceDate });
+        savedAttendance = await Attendance.findOne({
+          employeeName: employee.name,
+          date: attendanceDate,
+          ...(branch._id ? { branchId: branch._id } : {}),
+        });
       }
       if (!savedAttendance) throw new Error("Attendance record could not be loaded after check-in");
       attendanceRecord = {

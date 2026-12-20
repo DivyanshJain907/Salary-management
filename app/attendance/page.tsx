@@ -93,6 +93,7 @@ const emptyBranch: Branch = {
 
 export default function AttendancePage() {
   const [branch, setBranch] = useState<Branch>(emptyBranch);
+  const [branches, setBranches] = useState<Branch[]>([]);
   const [editingBranch, setEditingBranch] = useState(false);
   const [branchBeforeEdit, setBranchBeforeEdit] = useState<Branch>(emptyBranch);
   const [verifications, setVerifications] = useState<Verification[]>([]);
@@ -122,8 +123,9 @@ export default function AttendancePage() {
     setLoading(true);
     setError("");
     try {
-      const [branchResponse, verificationResponse, eventsResponse, employeesResponse, enrollmentResponse, deviceResponse] = await Promise.all([
+      const [branchResponse, branchListResponse, verificationResponse, eventsResponse, employeesResponse, enrollmentResponse, deviceResponse] = await Promise.all([
         fetch("/api/attendance/branches"),
+        fetch("/api/attendance/branches?all=true"),
         fetch("/api/attendance/verifications"),
         fetch("/api/attendance/events"),
         fetch("/api/employees"),
@@ -131,12 +133,14 @@ export default function AttendancePage() {
         fetch("/api/attendance/devices"),
       ]);
       const branchResult = await branchResponse.json();
+      const branchListResult = await branchListResponse.json();
       const verificationResult = await verificationResponse.json();
       const eventsResult = await eventsResponse.json();
       const employeesResult = await employeesResponse.json();
       const enrollmentResult = await enrollmentResponse.json();
       const deviceResult = await deviceResponse.json();
       if (!branchResponse.ok) throw new Error(branchResult.error || "Unable to load branch settings");
+      if (!branchListResponse.ok) throw new Error(branchListResult.error || "Unable to load branches");
       if (!verificationResponse.ok) throw new Error(verificationResult.error || "Unable to load verification attempts");
       if (!eventsResponse.ok) throw new Error(eventsResult.error || "Unable to load attendance events");
       const verificationById = new Map<string, Verification>(
@@ -168,6 +172,7 @@ export default function AttendancePage() {
       }
       attendanceAttempts.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
       setBranch({ ...emptyBranch, ...branchResult });
+      setBranches(Array.isArray(branchListResult) ? branchListResult : []);
       setBranchBeforeEdit({ ...emptyBranch, ...branchResult });
       setEditingBranch(!branchResult._id);
       setVerifications(attendanceAttempts);
@@ -403,7 +408,7 @@ export default function AttendancePage() {
     setError("");
     try {
       const response = await fetch("/api/attendance/branches", {
-        method: "PUT",
+        method: branch._id ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(branch),
       });
@@ -463,6 +468,16 @@ export default function AttendancePage() {
             <p className="mt-2 max-w-2xl text-sm leading-6 text-neutral-600">Configure branch rules, verify employee check-ins, and manage face enrollment. Payroll calculations remain unchanged.</p>
           </div>
           <div className="min-w-56 rounded-xl border border-neutral-200 bg-white px-4 py-3">
+            {branches.length > 0 && <select value={branch._id || ""} onChange={async (event) => {
+              const id = event.target.value;
+              const response = await fetch(`/api/attendance/branches?id=${encodeURIComponent(id)}`);
+              if (!response.ok) return;
+              const result = await response.json();
+              setBranch({ ...emptyBranch, ...result });
+              setBranchBeforeEdit({ ...emptyBranch, ...result });
+              setEditingBranch(false);
+            }} className="mb-3 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm"><option value="">Select store</option>{branches.map((item) => <option key={item._id} value={item._id}>{item.name}</option>)}</select>}
+            <button type="button" onClick={() => { setBranch({ ...emptyBranch, name: "New store" }); setBranchBeforeEdit(emptyBranch); setEditingBranch(true); }} className="mb-3 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm font-semibold text-neutral-700">+ Add store</button>
             <div className="flex items-center gap-2 text-xs font-medium text-neutral-600"><span className={`h-2 w-2 rounded-full ${branch.latitude !== null && branch.longitude !== null ? "bg-neutral-900" : "bg-neutral-400"}`} />{branch.latitude !== null && branch.longitude !== null ? "GPS configured" : "Location setup required"}</div>
             <p className="mt-2 truncate text-sm font-semibold text-neutral-900">{branch.name || "Main branch"}</p>
             <p className="mt-1 text-xs text-neutral-500">{branch.radiusMeters} m geofence <span className="mx-1.5 text-neutral-300">·</span>{branch.timezone}</p>

@@ -12,8 +12,9 @@ export async function GET() {
 
   try {
     await connectToDatabase();
-    const [employees, branch] = await Promise.all([
-      Employee.find({}).select("employeeId name role").sort({ name: 1 }).lean(),
+    const [employees, branches, branch] = await Promise.all([
+      Employee.find({}).select("employeeId name role primaryBranchId assignedBranchIds").sort({ name: 1 }).lean(),
+      AttendanceBranch.find({ enabled: true }).select("name weeklyOffDay").sort({ name: 1 }).lean(),
       AttendanceBranch.findOne().select("weeklyOffDay").lean<{ weeklyOffDay?: string | null } | null>(),
     ]);
 
@@ -23,7 +24,10 @@ export async function GET() {
         employeeId: employee.employeeId,
         name: employee.name,
         role: employee.role,
+        primaryBranchId: employee.primaryBranchId ? String(employee.primaryBranchId) : null,
+        assignedBranchIds: (employee.assignedBranchIds || []).map(String),
       })),
+      branches: branches.map((item) => ({ _id: String(item._id), name: item.name, weeklyOffDay: item.weeklyOffDay || null })),
       weeklyOffDay: branch?.weeklyOffDay || null,
     });
   } catch (error) {

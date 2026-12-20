@@ -22,6 +22,7 @@ export async function POST(request: Request) {
     const body = await request.json();
     const month = typeof body.month === "string" ? body.month : "";
     const paymentMethod = body.paymentMethod;
+    const branchId = typeof body.branchId === "string" ? body.branchId : "";
 
     if (!validMonth.test(month) || !validMethods.includes(paymentMethod)) {
       return NextResponse.json({ error: "A valid payroll month and payment method are required" }, { status: 400 });
@@ -33,11 +34,20 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: `A payroll run already exists for ${month}` }, { status: 409 });
     }
 
+    const employeeFilter = branchId ? { $or: [{ primaryBranchId: branchId }, { assignedBranchIds: branchId }] } : {};
+    const attendanceFilter: Record<string, unknown> = { date: new RegExp(`^${month}-`), status: { $in: ["Leave", "Absent"] } };
+    if (branchId) attendanceFilter.branchId = branchId;
+    const advanceFilter: Record<string, unknown> = { date: new RegExp(`^${month}-`) };
+    const paymentFilter: Record<string, unknown> = { date: new RegExp(`^${month}-`), status: "Completed" };
+    if (branchId) {
+      advanceFilter.branchId = branchId;
+      paymentFilter.branchId = branchId;
+    }
     const [employees, attendance, advances, payments] = await Promise.all([
-      Employee.find().lean(),
-      Attendance.find({ date: new RegExp(`^${month}-`), status: { $in: ["Leave", "Absent"] } }).lean(),
-      Advance.find({ date: new RegExp(`^${month}-`) }).lean(),
-      Payment.find({ date: new RegExp(`^${month}-`), status: "Completed" }).lean(),
+      Employee.find(employeeFilter).lean(),
+      Attendance.find(attendanceFilter).lean(),
+      Advance.find(advanceFilter).lean(),
+      Payment.find(paymentFilter).lean(),
     ]);
 
     if (employees.length === 0) {
@@ -87,6 +97,7 @@ export async function POST(request: Request) {
       .filter((calculation) => calculation.payable > 0)
       .map((calculation) => ({
         employeeName: calculation.employee.name,
+        branchId: branchId || null,
         amount: calculation.payable,
         date: paymentDate,
         method: paymentMethod,
