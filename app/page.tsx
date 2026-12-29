@@ -88,6 +88,24 @@ type ReportPeriodData = {
     remainingSalary: number;
   }>;
 };
+type ReportSearchResult = {
+  category: string;
+  month: string;
+  employeeName: string;
+  description: string;
+  amount: number | null;
+  date: string;
+  status: string;
+  searchText: string;
+};
+const getReportSearchText = (values: Array<string | number | null | undefined>) => values
+  .flatMap((value) => value === null || value === undefined
+    ? []
+    : typeof value === "number"
+      ? [String(value), value.toLocaleString("en-IN")]
+      : [value])
+  .join(" ")
+  .toLowerCase();
 const getAttendanceDate = (date: Date) => {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
   const part = (type: string) => parts.find((item) => item.type === type)?.value || "";
@@ -311,6 +329,83 @@ export default function Home() {
     { month: previousReportMonth, ...reportTotals.previous },
     { month: selectedReportMonth, ...reportTotals.current },
   ] : [], [previousReportMonth, reportTotals, selectedReportMonth]);
+  const reportSearchResults = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    if (!term || !reportPeriod || !previousReportPeriod) return [];
+
+    const periods = [
+      { month: selectedReportMonth, period: reportPeriod },
+      { month: previousReportMonth, period: previousReportPeriod },
+    ];
+    const results: ReportSearchResult[] = [];
+    for (const { month, period } of periods) {
+      for (const record of period.ledger) {
+        const description = `Base salary ${record.salary}; leave deduction ${record.leaveDeduction}; net salary ${record.netSalary}; paid ${record.totalPayments}; advances ${record.totalAdvances}; remaining ${record.remainingSalary}`;
+        results.push({
+          category: "Payroll",
+          month,
+          employeeName: record.employeeName,
+          description,
+          amount: record.netSalary,
+          date: month,
+          status: "Payroll",
+          searchText: getReportSearchText([month, record.employeeName, description, record.salary, record.leaveDeduction, record.netSalary, record.totalPayments, record.totalAdvances, record.remainingSalary]),
+        });
+      }
+      for (const record of period.payments) {
+        results.push({
+          category: "Payment",
+          month,
+          employeeName: record.employeeName,
+          description: record.method,
+          amount: record.amount,
+          date: record.date,
+          status: record.status,
+          searchText: getReportSearchText([month, record.employeeName, record.method, record.amount, record.date, record.status]),
+        });
+      }
+      for (const record of period.advances) {
+        const description = `${record.purpose} (${record.method})`;
+        results.push({
+          category: "Advance",
+          month,
+          employeeName: record.employeeName,
+          description,
+          amount: record.amount,
+          date: record.date,
+          status: record.status,
+          searchText: getReportSearchText([month, record.employeeName, description, record.amount, record.date, record.status]),
+        });
+      }
+      for (const record of period.attendance) {
+        results.push({
+          category: "Attendance",
+          month,
+          employeeName: record.employeeName,
+          description: "Attendance record",
+          amount: null,
+          date: record.date,
+          status: record.status,
+          searchText: getReportSearchText([month, record.employeeName, record.date, record.status]),
+        });
+      }
+      for (const record of period.expenses) {
+        const description = `${record.category}: ${record.description}`;
+        results.push({
+          category: "Expense",
+          month,
+          employeeName: "",
+          description,
+          amount: record.amount,
+          date: record.date,
+          status: record.status,
+          searchText: getReportSearchText([month, description, record.amount, record.date, record.status]),
+        });
+      }
+    }
+
+    return results.filter((result) => result.searchText.includes(term));
+  }, [previousReportMonth, previousReportPeriod, query, reportPeriod, selectedReportMonth]);
   const dashboardEmployees = useMemo(() => storedEmployees.map((employee) => {
     const paid = dashboardPayments.filter((payment) => payment.employeeName === employee.name).reduce((total, payment) => total + payment.amount, 0);
     const advances = dashboardAdvances.filter((advance) => advance.employeeName === employee.name).reduce((total, advance) => total + advance.amount, 0);
@@ -1033,7 +1128,7 @@ export default function Home() {
       <main className="lg:pl-64">
         <header className="sticky top-0 z-20 flex h-20 items-center justify-between border-b bg-white/95 px-4 backdrop-blur sm:px-8">
           <div className="flex items-center gap-3"><button className="text-slate-500 lg:hidden" onClick={() => setSidebarOpen(true)} aria-label="Open menu"><Menu size={22} /></button><div><p className="text-xs text-slate-400">{new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p><h1 className="text-lg font-semibold">{active}</h1></div></div>
-          <div className="flex items-center gap-3"><div className="flex items-center gap-2 rounded-lg border bg-slate-50 px-3 py-2"><Search size={16} className="text-slate-400" /><input value={query} onChange={(event) => { setQuery(event.target.value); setActive("All employees"); }} placeholder="Search employees..." aria-label="Search employees" className="w-44 bg-transparent text-sm outline-none placeholder:text-slate-400" /></div><InstallAppButton className="hidden sm:inline-flex" /><button onClick={() => openPanel("Notifications")} className="relative rounded-lg p-2 text-slate-500 hover:bg-slate-50" aria-label={unreadNotificationCount ? `Notifications, ${unreadNotificationCount} unread` : "Notifications"}><Bell size={19} />{unreadNotificationCount > 0 && <span className="absolute -right-1 -top-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-semibold text-white">{unreadNotificationCount > 9 ? "9+" : unreadNotificationCount}</span>}</button><div className="hidden h-8 w-px bg-slate-200 sm:block" /><button onClick={() => openPanel("Account")} className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-50 text-sm font-semibold text-blue-700" aria-label="Open account menu">DJ</button></div>
+          <div className="flex items-center gap-3"><div onClick={() => setActive("Reports & analytics")} className="flex items-center gap-2 rounded-lg border bg-slate-50 px-3 py-2"><Search size={16} className="text-slate-400" /><input value={query} onFocus={() => setActive("Reports & analytics")} onChange={(event) => { setQuery(event.target.value); setActive("Reports & analytics"); }} placeholder="Search reports..." aria-label="Search reports and analytics" className="w-44 bg-transparent text-sm outline-none placeholder:text-slate-400" /></div><InstallAppButton className="hidden sm:inline-flex" /><button onClick={() => openPanel("Notifications")} className="relative rounded-lg p-2 text-slate-500 hover:bg-slate-50" aria-label={unreadNotificationCount ? `Notifications, ${unreadNotificationCount} unread` : "Notifications"}><Bell size={19} />{unreadNotificationCount > 0 && <span className="absolute -right-1 -top-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-semibold text-white">{unreadNotificationCount > 9 ? "9+" : unreadNotificationCount}</span>}</button><div className="hidden h-8 w-px bg-slate-200 sm:block" /><button onClick={() => openPanel("Account")} className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-50 text-sm font-semibold text-blue-700" aria-label="Open account menu">DJ</button></div>
         </header>
         <div className={`mx-auto max-w-[1500px] p-4 sm:p-8 ${active === "Dashboard" ? "" : "hidden"}`}>
           <div className="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
@@ -1462,6 +1557,33 @@ export default function Home() {
                   ? <div role="alert" className="m-6 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-rose-50 p-4 text-sm text-rose-700"><span>Unable to load report data for {selectedReportMonth}.</span><button type="button" onClick={() => setReportRefreshVersion((current) => current + 1)} className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 font-medium text-rose-700 hover:bg-rose-100">Try again</button></div>
                   : reportPeriod && previousReportPeriod && reportTotals && (
                     <>
+                      {query.trim() && (
+                        <section className="mx-6 mt-6 rounded-xl border">
+                          <div className="border-b p-4">
+                            <h3 className="font-semibold">Search results for “{query.trim()}”</h3>
+                            <p className="mt-1 text-xs text-slate-500">{reportSearchResults.length} matches across {selectedReportMonth} and {previousReportMonth}.</p>
+                          </div>
+                          <div className="overflow-x-auto">
+                            <table className="w-full min-w-[900px] text-left text-sm">
+                              <thead className="bg-slate-50 text-xs font-medium text-slate-500"><tr><th className="px-4 py-3">Type</th><th className="px-4 py-3">Month</th><th className="px-4 py-3">Employee</th><th className="px-4 py-3">Description</th><th className="px-4 py-3">Amount</th><th className="px-4 py-3">Date</th><th className="px-4 py-3">Status</th></tr></thead>
+                              <tbody className="divide-y">
+                                {reportSearchResults.map((result, index) => (
+                                  <tr key={`${result.month}-${result.category}-${result.employeeName}-${result.date}-${index}`}>
+                                    <td className="px-4 py-3 font-medium">{result.category}</td>
+                                    <td className="px-4 py-3">{result.month}</td>
+                                    <td className="px-4 py-3">{result.employeeName || "—"}</td>
+                                    <td className="px-4 py-3 text-slate-600">{result.description}</td>
+                                    <td className="px-4 py-3">{result.amount === null ? "—" : `₹${result.amount.toLocaleString("en-IN")}`}</td>
+                                    <td className="px-4 py-3 text-slate-500">{result.date}</td>
+                                    <td className="px-4 py-3">{result.status}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                            {reportSearchResults.length === 0 && <p className="p-6 text-center text-sm text-slate-500">No matching payroll, payment, advance, attendance, or expense records.</p>}
+                          </div>
+                        </section>
+                      )}
                       <div className="grid gap-4 p-6 sm:grid-cols-2 lg:grid-cols-3">
                         <div className="rounded-xl border bg-slate-50 p-4"><p className="text-sm text-slate-500">Active employees</p><p className="mt-2 text-2xl font-semibold">{storedEmployees.length}</p></div>
                         <div className="rounded-xl border bg-blue-50 p-4"><p className="text-sm text-slate-600">Net payroll</p><p className="mt-2 text-2xl font-semibold">₹{reportTotals.current.netPayroll.toLocaleString("en-IN")}</p><p className="mt-1 text-xs text-slate-500">Previous: ₹{reportTotals.previous.netPayroll.toLocaleString("en-IN")}</p></div>

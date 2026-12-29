@@ -14,7 +14,8 @@ const attendanceSchema = new Schema(
 
 attendanceSchema.index({ employeeName: 1, branchId: 1, date: 1 }, { unique: true });
 
-const hasHalfDayStatus = models.Attendance?.schema.path("status")?.enumValues.includes("Half day") === true;
+const currentStatusEnum = models.Attendance?.schema.path("status")?.options.enum;
+const hasHalfDayStatus = Array.isArray(currentStatusEnum) && currentStatusEnum.includes("Half day");
 
 if (models.Attendance && (
   !models.Attendance.schema.path("branchId")
