@@ -6,10 +6,10 @@ import InstallAppButton from "@/components/InstallAppButton";
 import BranchClosureControl from "@/components/BranchClosureControl";
 import type { BranchClosureRecord } from "@/lib/salary";
 
-type Employee = { _id: string; employeeId?: string; name: string; role: string };
+type Employee = { _id: string; employeeId?: string; name: string; role: string; primaryBranchId?: string | null };
 type Branch = { _id: string; name: string };
-type AttendanceRecord = { _id: string; employeeName: string; date: string; status: string; note?: string };
-type AttendanceForm = { employeeName: string; date: string; status: "Present" | "Absent" | "Half day"; note: string };
+type AttendanceRecord = { _id: string; employeeName: string; date: string; status: string; note?: string; branchId?: string | null };
+type AttendanceForm = { employeeName: string; date: string; status: "Present" | "Absent" | "Half day"; note: string; branchId: string | null };
 
 function getAttendanceDate(date: Date) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -53,6 +53,7 @@ export default function AttendanceManagerPage() {
     date: getAttendanceDate(new Date()),
     status: "Present",
     note: "",
+    branchId: null,
   });
   const [editingAttendance, setEditingAttendance] = useState(false);
   const [showAttendanceForm, setShowAttendanceForm] = useState(false);
@@ -139,11 +140,19 @@ export default function AttendanceManagerPage() {
     );
   }, [attendanceMonth]);
 
-  const attendanceByDate = useMemo(() => new Map(
-    attendanceRecords
-      .filter((record) => record.employeeName === employeeName && record.date.startsWith(attendanceMonth))
-      .map((record) => [record.date, record]),
-  ), [attendanceMonth, attendanceRecords, employeeName]);
+  const attendanceByDate = useMemo(() => {
+    const recordsByDate = new Map<string, AttendanceRecord>();
+    for (const record of attendanceRecords) {
+      if (
+        record.employeeName === employeeName
+        && record.date.startsWith(attendanceMonth)
+        && !recordsByDate.has(record.date)
+      ) {
+        recordsByDate.set(record.date, record);
+      }
+    }
+    return recordsByDate;
+  }, [attendanceMonth, attendanceRecords, employeeName]);
   const selectedAttendanceRecord = attendanceByDate.get(selectedDate);
   const selectedDateIsWeeklyOff = Boolean(weeklyOffDay && getAttendanceWeekday(selectedDate) === weeklyOffDay);
 
@@ -185,13 +194,16 @@ export default function AttendanceManagerPage() {
       return;
     }
     const date = record?.date || selectedDate || getAttendanceDate(new Date());
+    const existingRecord = record || attendanceRecords.find((item) => item.employeeName === employeeName && item.date === date);
+    const employee = employees.find((item) => item.name === employeeName);
     setAttendanceForm({
-      employeeName: record?.employeeName || employeeName,
+      employeeName: existingRecord?.employeeName || employeeName,
       date,
-      status: record?.status === "Half day" ? "Half day" : record?.status === "Present" ? "Present" : record ? "Absent" : "Present",
-      note: record?.note || "",
+      status: existingRecord?.status === "Half day" ? "Half day" : existingRecord?.status === "Present" ? "Present" : existingRecord ? "Absent" : "Present",
+      note: existingRecord?.note || "",
+      branchId: existingRecord ? existingRecord.branchId || null : employee?.primaryBranchId || branches[0]?._id || null,
     });
-    setEditingAttendance(Boolean(record));
+    setEditingAttendance(Boolean(existingRecord));
     setShowAttendanceForm(true);
     setError("");
   };
@@ -211,7 +223,11 @@ export default function AttendanceManagerPage() {
       if (!response.ok) throw new Error(result.error || "Unable to record attendance");
       setAttendanceRecords((current) => [
         result,
-        ...current.filter((record) => record.employeeName !== result.employeeName || record.date !== result.date),
+        ...current.filter((record) => !(
+          record.employeeName === result.employeeName
+          && record.date === result.date
+          && (record.branchId || null) === (result.branchId || null)
+        )),
       ]);
       setSelectedDate(result.date);
       setShowAttendanceForm(false);

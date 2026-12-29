@@ -26,7 +26,7 @@ export async function GET(request: Request) {
     const branchId = new URL(request.url).searchParams.get("branchId");
     const filter: Record<string, unknown> = month ? getDatePrefixFilter(month) : {};
     if (branchId && Types.ObjectId.isValid(branchId)) filter.branchId = branchId;
-    const query = Attendance.find(filter).sort({ date: -1, createdAt: -1 });
+    const query = Attendance.find(filter).sort({ date: -1, updatedAt: -1, createdAt: -1 });
     if (!month) query.limit(100);
     const records = await query.lean();
     return NextResponse.json(records);
@@ -48,28 +48,45 @@ export async function POST(request: Request) {
     const requestedStatus = body.status;
     const status = requestedStatus === "Leave" ? "Absent" : requestedStatus;
     const note = typeof body.note === "string" ? body.note.trim() : "";
-    const branchId = typeof body.branchId === "string" && Types.ObjectId.isValid(body.branchId) ? body.branchId : null;
+    const hasBranchId = Object.prototype.hasOwnProperty.call(body, "branchId");
+    const requestedBranchId = typeof body.branchId === "string" && Types.ObjectId.isValid(body.branchId) ? body.branchId : null;
 
     if (!employeeName || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !["Present", "Absent", "Half day"].includes(status)) {
       return NextResponse.json({ error: "Employee, date, and status must be Present, Absent, or Half day" }, { status: 400 });
     }
+    if (hasBranchId && body.branchId !== null && body.branchId !== "" && !requestedBranchId) {
+      return NextResponse.json({ error: "Selected branch is invalid" }, { status: 400 });
+    }
 
     await connectToDatabase();
     await ensureAttendanceIndexes();
-    if (managerAction && !await Employee.exists({ name: employeeName })) {
+    const employee = await Employee.findOne({ name: employeeName }).select("primaryBranchId").lean<{
+      primaryBranchId?: unknown;
+    } | null>();
+    if (managerAction && !employee) {
       return NextResponse.json({ error: "Select an existing employee" }, { status: 400 });
     }
-    let branch = null;
-    if (branchId) {
-      branch = await AttendanceBranch.findById(branchId).select("name enabled").lean<{ _id: Types.ObjectId; name: string; enabled: boolean } | null>();
+    const existingRecord = hasBranchId
+      ? null
+      : await Attendance.findOne({ employeeName, date })
+        .sort({ updatedAt: -1, createdAt: -1 })
+        .select("branchId")
+        .lean<{ branchId?: unknown } | null>();
+    let resolvedBranchId = hasBranchId
+      ? requestedBranchId
+      : existingRecord
+        ? existingRecord.branchId ? String(existingRecord.branchId) : null
+        : employee?.primaryBranchId ? String(employee.primaryBranchId) : null;
+    let branch: { _id: Types.ObjectId; name: string; enabled: boolean } | null = null;
+    if (resolvedBranchId) {
+      branch = await AttendanceBranch.findById(resolvedBranchId).select("name enabled").lean<{ _id: Types.ObjectId; name: string; enabled: boolean } | null>();
       if (!branch) return NextResponse.json({ error: "Selected branch was not found" }, { status: 400 });
     }
-    if (!branch) {
+    if (!hasBranchId && !existingRecord && !employee?.primaryBranchId && !branch) {
       branch = await AttendanceBranch.findOne({ enabled: true }).select("name enabled").lean<{ _id: Types.ObjectId; name: string; enabled: boolean } | null>();
+      resolvedBranchId = branch?._id ? String(branch._id) : null;
     }
-    const resolvedBranchId = branchId || (branch as { _id?: Types.ObjectId } | null)?._id || null;
-    const filter: Record<string, unknown> = { employeeName, date };
-    if (resolvedBranchId) filter.branchId = resolvedBranchId;
+    const filter: Record<string, unknown> = { employeeName, date, branchId: resolvedBranchId };
     const previousRecord = managerAction
       ? await Attendance.findOne(filter).select("status note").lean<{ status: string; note?: string } | null>()
       : null;
@@ -79,16 +96,22 @@ export async function POST(request: Request) {
       || (previousRecord.note || "") !== note
     );
     let created = false;
+    const attendanceFields = {
+      status,
+      note,
+      branchId: resolvedBranchId,
+      branchName: branch?.name || "",
+    };
     try {
       const update = await Attendance.updateOne(
         filter,
-        { $set: { status, note, ...(resolvedBranchId ? { branchId: resolvedBranchId, branchName: branch?.name || "" } : {}) } },
+        { $set: attendanceFields },
         { upsert: true, runValidators: true },
       );
       created = update.upsertedCount > 0;
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === 11000)) throw error;
-      const update = await Attendance.updateOne(filter, { $set: { status, note, ...(resolvedBranchId ? { branchId: resolvedBranchId, branchName: branch?.name || "" } : {}) } }, { runValidators: true });
+      const update = await Attendance.updateOne(filter, { $set: attendanceFields }, { runValidators: true });
       if (update.matchedCount === 0) throw error;
     }
     const record = await Attendance.findOne(filter).lean();

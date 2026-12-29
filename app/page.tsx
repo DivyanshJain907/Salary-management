@@ -63,6 +63,13 @@ type Employee = {
   initials: string;
   color: string;
 };
+type AttendanceFormData = {
+  employeeName: string;
+  date: string;
+  status: "Present" | "Absent" | "Half day";
+  note: string;
+  branchId: string | null;
+};
 type SalaryBalance = { employeeName: string; remainingSalary: number };
 type TodayPresenceSummary = {
   date: string;
@@ -204,7 +211,7 @@ export default function Home() {
   const [savingEmployee, setSavingEmployee] = useState(false);
   const [showAttendanceForm, setShowAttendanceForm] = useState(false);
   const [editingAttendance, setEditingAttendance] = useState(false);
-  const [attendanceForm, setAttendanceForm] = useState({ employeeName: "", date: new Date().toISOString().slice(0, 10), status: "Present", note: "" });
+  const [attendanceForm, setAttendanceForm] = useState<AttendanceFormData>({ employeeName: "", date: new Date().toISOString().slice(0, 10), status: "Present", note: "", branchId: null });
   const [attendanceRecords, setAttendanceRecords] = useState<Array<{ _id: string; employeeName: string; date: string; status: string; note?: string; branchId?: string | null }>>([]);
   const [todayPresence, setTodayPresence] = useState<TodayPresenceSummary | null>(null);
   const [todayPresenceLoading, setTodayPresenceLoading] = useState(false);
@@ -456,11 +463,19 @@ export default function Home() {
       index < firstDayOffset ? "" : `${attendanceCalendarMonth}-${String(index - firstDayOffset + 1).padStart(2, "0")}`,
     );
   }, [attendanceCalendarMonth]);
-  const attendanceByDate = useMemo(() => new Map(
-    attendanceRecords
-      .filter((record) => record.employeeName === attendanceEmployeeName && record.date.startsWith(attendanceCalendarMonth))
-      .map((record) => [record.date, record]),
-  ), [attendanceRecords, attendanceCalendarMonth, attendanceEmployeeName]);
+  const attendanceByDate = useMemo(() => {
+    const recordsByDate = new Map<string, typeof attendanceRecords[number]>();
+    for (const record of attendanceRecords) {
+      if (
+        record.employeeName === attendanceEmployeeName
+        && record.date.startsWith(attendanceCalendarMonth)
+        && !recordsByDate.has(record.date)
+      ) {
+        recordsByDate.set(record.date, record);
+      }
+    }
+    return recordsByDate;
+  }, [attendanceRecords, attendanceCalendarMonth, attendanceEmployeeName]);
   const selectedAttendanceRecord = attendanceByDate.get(selectedAttendanceDate);
   const selectedDateIsWeeklyOff = Boolean(weeklyOffDay && getAttendanceWeekday(selectedAttendanceDate) === weeklyOffDay);
   const paymentMethodData = useMemo(() => {
@@ -873,11 +888,13 @@ export default function Home() {
     const employeeName = record?.employeeName || attendanceEmployeeName || storedEmployees[0]?.name || "";
     const date = record?.date || selectedAttendanceDate || getAttendanceDate(new Date());
     const existingRecord = record || attendanceRecords.find((item) => item.employeeName === employeeName && item.date === date);
+    const employee = storedEmployees.find((item) => item.name === employeeName);
     setAttendanceForm({
       employeeName,
       date,
       status: existingRecord?.status === "Half day" ? "Half day" : existingRecord?.status === "Present" ? "Present" : existingRecord ? "Absent" : "Present",
       note: existingRecord?.note || "",
+      branchId: existingRecord ? existingRecord.branchId || null : employee?.primaryBranchId || branches[0]?._id || null,
     });
     setEditingAttendance(Boolean(existingRecord));
     setShowAttendanceForm(true);
@@ -895,7 +912,11 @@ export default function Home() {
       if (!response.ok) throw new Error(result.error || "Unable to record attendance");
       setAttendanceRecords((current) => [
         result,
-        ...current.filter((record) => record.employeeName !== result.employeeName || record.date !== result.date),
+        ...current.filter((record) => !(
+          record.employeeName === result.employeeName
+          && record.date === result.date
+          && (record.branchId || null) === (result.branchId || null)
+        )),
       ]);
       if (result.status === "Leave" || result.status === "Absent" || result.status === "Half day") {
         openWhatsAppMessage(result.employeeName, `*Jain Sales Corporation*\n\nDear ${result.employeeName},\n\n*Attendance Notification*\nYour attendance has been recorded as *${result.status}* for ${result.date}.\n\nIf you believe this record needs correction, please contact the administration team.\n\nRegards,\n*Jain Sales Corporation*`);
