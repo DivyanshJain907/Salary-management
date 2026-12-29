@@ -6,6 +6,7 @@ import { Employee } from "@/models/Employee";
 import { Payment } from "@/models/Payment";
 import { PayrollRun } from "@/models/PayrollRun";
 import { requireAdminSession } from "@/lib/attendance";
+import { calculateLeaveDeduction } from "@/lib/salary";
 
 export const runtime = "nodejs";
 
@@ -57,8 +58,12 @@ export async function POST(request: Request) {
     const paymentDate = new Date().toISOString().slice(0, 10);
     const calculations = employees.map((employee) => {
       const leaveDays = attendance.filter((record) => record.employeeName === employee.name).length;
-      const unpaidLeaveDays = Math.max(leaveDays - (employee.totalLeaveAllowance || 0), 0);
-      const leaveDeduction = unpaidLeaveDays * ((employee.salary || 0) / 26);
+      const { leaveDeduction } = calculateLeaveDeduction(
+        employee.salary || 0,
+        employee.totalLeaveAllowance || 0,
+        leaveDays,
+        month,
+      );
       const netSalary = Math.max((employee.salary || 0) - leaveDeduction, 0);
       const alreadyPaid = payments
         .filter((payment) => payment.employeeName === employee.name)

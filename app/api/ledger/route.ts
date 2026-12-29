@@ -6,6 +6,7 @@ import { Attendance } from "@/models/Attendance";
 import { Payment } from "@/models/Payment";
 import { getDatePrefixFilter, getRequestedMonth } from "@/lib/month-filter";
 import { requireAdminSession } from "@/lib/attendance";
+import { calculateLeaveDeduction } from "@/lib/salary";
 
 export const runtime = "nodejs";
 
@@ -51,8 +52,12 @@ export async function GET(request: Request) {
       const monthAttendance = attendance.filter((item) => item.employeeName === name && item.date.startsWith(payrollMonth));
       const presentDays = monthAttendance.filter((item) => item.status === "Present").length;
       const leaveDays = monthAttendance.filter((item) => ["Leave", "Absent"].includes(item.status)).length;
-      const unpaidLeaveDays = Math.max(leaveDays - (employee?.totalLeaveAllowance || 0), 0);
-      const leaveDeduction = unpaidLeaveDays * ((employee?.salary || 0) / 26);
+      const { unpaidLeaveDays, leaveDeduction } = calculateLeaveDeduction(
+        employee?.salary || 0,
+        employee?.totalLeaveAllowance || 0,
+        leaveDays,
+        payrollMonth,
+      );
       const netSalary = Math.max((employee?.salary || 0) - leaveDeduction, 0);
       const totalAdvances = employeeAdvances.reduce((total, item) => total + item.amount, 0);
       const totalPayments = employeePayments.reduce((total, item) => total + item.amount, 0);

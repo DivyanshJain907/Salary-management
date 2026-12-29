@@ -29,6 +29,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import InstallAppButton from "@/components/InstallAppButton";
+import { calculateLeaveDeduction } from "@/lib/salary";
 import {
   Bar,
   BarChart,
@@ -241,8 +242,12 @@ export default function Home() {
     const paid = paymentRecords.filter((payment) => payment.employeeName === employee.name).reduce((total, payment) => total + payment.amount, 0);
     const advances = advanceRecords.filter((advance) => advance.employeeName === employee.name).reduce((total, advance) => total + advance.amount, 0);
     const leaveDays = attendanceRecords.filter((record) => record.employeeName === employee.name && record.date.startsWith(payrollMonth) && ["Leave", "Absent"].includes(record.status)).length;
-    const unpaidLeaveDays = Math.max(leaveDays - (employee.totalLeaveAllowance || 0), 0);
-    const leaveDeduction = unpaidLeaveDays * ((employee.salary || 0) / 26);
+    const { unpaidLeaveDays, leaveDeduction } = calculateLeaveDeduction(
+      employee.salary || 0,
+      employee.totalLeaveAllowance || 0,
+      leaveDays,
+      payrollMonth,
+    );
     const adjustedSalary = Math.max((employee.salary || 0) - leaveDeduction, 0);
     return {
       ...employee,
@@ -298,8 +303,12 @@ export default function Home() {
     const paid = dashboardPayments.filter((payment) => payment.employeeName === employee.name).reduce((total, payment) => total + payment.amount, 0);
     const advances = dashboardAdvances.filter((advance) => advance.employeeName === employee.name).reduce((total, advance) => total + advance.amount, 0);
     const leaveDays = dashboardAttendance.filter((record) => record.employeeName === employee.name && record.date.startsWith(selectedDashboardMonth) && ["Leave", "Absent"].includes(record.status)).length;
-    const unpaidLeaveDays = Math.max(leaveDays - (employee.totalLeaveAllowance || 0), 0);
-    const leaveDeduction = unpaidLeaveDays * ((employee.salary || 0) / 26);
+    const { unpaidLeaveDays, leaveDeduction } = calculateLeaveDeduction(
+      employee.salary || 0,
+      employee.totalLeaveAllowance || 0,
+      leaveDays,
+      selectedDashboardMonth,
+    );
     const adjustedSalary = Math.max((employee.salary || 0) - leaveDeduction, 0);
     return {
       ...employee,
