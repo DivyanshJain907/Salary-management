@@ -1521,10 +1521,11 @@ export default function Home() {
                   return record ? (
                     <>
                       <p className="border-b px-6 py-3 text-sm text-slate-500">Ledger for {record.attendanceMonth}</p>
-                      <div className="grid gap-4 border-b p-6 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8">
+                      <div className="grid gap-4 border-b p-6 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-9">
                         <div><p className="text-xs text-slate-500">Present days</p><p className="mt-1 text-xl font-semibold">{record.presentDays}</p></div>
-                        <div><p className="text-xs text-slate-500">Attendance records</p><p className="mt-1 text-xl font-semibold">{record.totalAttendanceDays}</p></div>
+                        <div><p className="text-xs text-slate-500">Attendance days</p><p className="mt-1 text-xl font-semibold">{record.totalAttendanceDays}</p></div>
                         <div><p className="text-xs text-slate-500">Net salary</p><p className="mt-1 text-xl font-semibold">₹{record.netSalary.toLocaleString("en-IN")}</p></div>
+                        <div><p className="text-xs text-slate-500">Leave days</p><p className="mt-1 text-xl font-semibold">{record.leaveDays}</p></div>
                         <div><p className="text-xs text-slate-500">Leave allowance</p><p className="mt-1 text-xl font-semibold">{record.leaveAllowance} days</p></div>
                         <div><p className="text-xs text-slate-500">Unpaid leave</p><p className="mt-1 text-xl font-semibold">{record.unpaidLeaveDays} days</p></div>
                         <div><p className="text-xs text-slate-500">Leave deduction</p><p className="mt-1 text-xl font-semibold">₹{record.leaveDeduction.toLocaleString("en-IN")}</p></div>

@@ -6,7 +6,7 @@ import { Attendance } from "@/models/Attendance";
 import { Payment } from "@/models/Payment";
 import { getDatePrefixFilter, getRequestedMonth } from "@/lib/month-filter";
 import { requireAdminSession } from "@/lib/attendance";
-import { calculateLeaveDeduction, countDeductibleLeaveDays, countPresentDays } from "@/lib/salary";
+import { calculateLeaveDeduction, countDeductibleLeaveDays, countPresentDays, latestAttendancePerDate } from "@/lib/salary";
 import { BranchClosure } from "@/models/BranchClosure";
 
 export const runtime = "nodejs";
@@ -38,11 +38,13 @@ export async function GET(request: Request) {
       Employee.find().select("name salary totalLeaveAllowance primaryBranchId").lean(),
       Advance.find(getDatePrefixFilter(payrollMonth)).select("employeeName amount date purpose method status").sort({ date: -1 }).lean(),
       Payment.find(getDatePrefixFilter(payrollMonth)).select("employeeName amount date method status").sort({ date: -1 }).lean(),
-      Attendance.find(attendanceFilter).select("employeeName date status branchId").lean<Array<{
+      Attendance.find(attendanceFilter).sort({ date: -1, updatedAt: -1, createdAt: -1 }).select("employeeName date status branchId updatedAt createdAt").lean<Array<{
         employeeName: string;
         date: string;
         status: string;
         branchId?: unknown;
+        updatedAt?: Date | string;
+        createdAt?: Date | string;
       }>>(),
       BranchClosure.find({ date: new RegExp(`^${payrollMonth}-`) }).select("date branchId").lean<Array<{
         date: string;
@@ -59,7 +61,9 @@ export async function GET(request: Request) {
       const employee = employees.find((item) => item.name === name);
       const employeeAdvances = advances.filter((item) => item.employeeName === name);
       const employeePayments = payments.filter((item) => item.employeeName === name);
-      const monthAttendance = attendance.filter((item) => item.employeeName === name && item.date.startsWith(payrollMonth));
+      const monthAttendance = latestAttendancePerDate(
+        attendance.filter((item) => item.employeeName === name && item.date.startsWith(payrollMonth)),
+      );
       const presentDays = countPresentDays(monthAttendance);
       const leaveDays = countDeductibleLeaveDays(
         monthAttendance.map((record) => ({ ...record, branchId: record.branchId ? String(record.branchId) : null })),

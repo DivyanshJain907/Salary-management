@@ -47,11 +47,13 @@ export async function POST(request: Request) {
     }
     const [employees, attendance, advances, payments, closures] = await Promise.all([
       Employee.find(employeeFilter).lean(),
-      Attendance.find(attendanceFilter).lean<Array<{
+      Attendance.find(attendanceFilter).sort({ date: -1, updatedAt: -1, createdAt: -1 }).lean<Array<{
         employeeName: string;
         date: string;
         status: string;
         branchId?: unknown;
+        updatedAt?: Date | string;
+        createdAt?: Date | string;
       }>>(),
       Advance.find(advanceFilter).lean(),
       Payment.find(paymentFilter).lean(),

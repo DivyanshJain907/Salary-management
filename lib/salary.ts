@@ -2,6 +2,8 @@ export type LeaveAttendanceRecord = {
   date: string;
   status: string;
   branchId?: string | null;
+  updatedAt?: Date | string;
+  createdAt?: Date | string;
 };
 
 export type BranchClosureRecord = {
@@ -40,13 +42,40 @@ export function countPresentDays(attendance: Array<{ status: string }>) {
   );
 }
 
+export function latestAttendancePerDate<T extends { date: string; updatedAt?: Date | string; createdAt?: Date | string }>(
+  attendance: T[],
+) {
+  const latestByDate = new Map<string, T>();
+  const getTimestamp = (record: T) => {
+    const value = record.updatedAt || record.createdAt;
+    if (!value) return null;
+    const timestamp = value instanceof Date ? value.getTime() : Date.parse(value);
+    return Number.isFinite(timestamp) ? timestamp : null;
+  };
+
+  for (const record of attendance) {
+    const current = latestByDate.get(record.date);
+    if (!current) {
+      latestByDate.set(record.date, record);
+      continue;
+    }
+
+    const currentTimestamp = getTimestamp(current);
+    const recordTimestamp = getTimestamp(record);
+    if (recordTimestamp !== null && (currentTimestamp === null || recordTimestamp > currentTimestamp)) {
+      latestByDate.set(record.date, record);
+    }
+  }
+  return Array.from(latestByDate.values());
+}
+
 export function countDeductibleLeaveDays(
   attendance: LeaveAttendanceRecord[],
   closures: BranchClosureRecord[],
   fallbackBranchId?: string | null,
 ) {
   const closedBranchDates = new Set(closures.map((closure) => `${closure.date}:${closure.branchId}`));
-  return attendance.reduce((leaveDays, record) => {
+  return latestAttendancePerDate(attendance).reduce((leaveDays, record) => {
     const leaveUnits = record.status === "Half day"
       ? 0.5
       : ["Leave", "Absent"].includes(record.status)
