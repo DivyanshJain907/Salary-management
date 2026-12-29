@@ -6,7 +6,8 @@ import { Attendance } from "@/models/Attendance";
 import { Payment } from "@/models/Payment";
 import { getDatePrefixFilter, getRequestedMonth } from "@/lib/month-filter";
 import { requireAdminSession } from "@/lib/attendance";
-import { calculateLeaveDeduction } from "@/lib/salary";
+import { calculateLeaveDeduction, countDeductibleLeaveDays } from "@/lib/salary";
+import { BranchClosure } from "@/models/BranchClosure";
 
 export const runtime = "nodejs";
 
@@ -33,11 +34,20 @@ export async function GET(request: Request) {
     const branchId = new URL(request.url).searchParams.get("branchId");
     const attendanceFilter: Record<string, unknown> = getDatePrefixFilter(payrollMonth);
     if (branchId) attendanceFilter.branchId = branchId;
-    const [employees, advances, payments, attendance] = await Promise.all([
-      Employee.find().select("name salary totalLeaveAllowance").lean(),
+    const [employees, advances, payments, attendance, closures] = await Promise.all([
+      Employee.find().select("name salary totalLeaveAllowance primaryBranchId").lean(),
       Advance.find(getDatePrefixFilter(payrollMonth)).select("employeeName amount date purpose method status").sort({ date: -1 }).lean(),
       Payment.find(getDatePrefixFilter(payrollMonth)).select("employeeName amount date method status").sort({ date: -1 }).lean(),
-      Attendance.find(attendanceFilter).select("employeeName date status branchId").lean(),
+      Attendance.find(attendanceFilter).select("employeeName date status branchId").lean<Array<{
+        employeeName: string;
+        date: string;
+        status: string;
+        branchId?: unknown;
+      }>>(),
+      BranchClosure.find({ date: new RegExp(`^${payrollMonth}-`) }).select("date branchId").lean<Array<{
+        date: string;
+        branchId: unknown;
+      }>>(),
     ]);
 
     const names = new Set([
@@ -51,7 +61,11 @@ export async function GET(request: Request) {
       const employeePayments = payments.filter((item) => item.employeeName === name);
       const monthAttendance = attendance.filter((item) => item.employeeName === name && item.date.startsWith(payrollMonth));
       const presentDays = monthAttendance.filter((item) => item.status === "Present").length;
-      const leaveDays = monthAttendance.filter((item) => ["Leave", "Absent"].includes(item.status)).length;
+      const leaveDays = countDeductibleLeaveDays(
+        monthAttendance.map((record) => ({ ...record, branchId: record.branchId ? String(record.branchId) : null })),
+        closures.map((closure) => ({ date: closure.date, branchId: String(closure.branchId) })),
+        employee?.primaryBranchId ? String(employee.primaryBranchId) : null,
+      );
       const { unpaidLeaveDays, leaveDeduction } = calculateLeaveDeduction(
         employee?.salary || 0,
         employee?.totalLeaveAllowance || 0,

@@ -3,8 +3,11 @@
 import { CalendarDays, LogOut, Plus, RefreshCw, Save, X } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import InstallAppButton from "@/components/InstallAppButton";
+import BranchClosureControl from "@/components/BranchClosureControl";
+import type { BranchClosureRecord } from "@/lib/salary";
 
 type Employee = { _id: string; employeeId?: string; name: string; role: string };
+type Branch = { _id: string; name: string };
 type AttendanceRecord = { _id: string; employeeName: string; date: string; status: string; note?: string };
 type AttendanceForm = { employeeName: string; date: string; status: "Present" | "Absent"; note: string };
 
@@ -33,6 +36,8 @@ export default function AttendanceManagerPage() {
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [employees, setEmployees] = useState<Employee[]>([]);
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [closures, setClosures] = useState<BranchClosureRecord[]>([]);
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [weeklyOffDay, setWeeklyOffDay] = useState<string | null>(null);
   const [employeeName, setEmployeeName] = useState("");
@@ -74,6 +79,7 @@ export default function AttendanceManagerPage() {
         if (!current) return;
         const nextEmployees: Employee[] = Array.isArray(result.employees) ? result.employees : [];
         setEmployees(nextEmployees);
+        setBranches(Array.isArray(result.branches) ? result.branches : []);
         setEmployeeName((selected) => selected || nextEmployees[0]?.name || "");
         setWeeklyOffDay(typeof result.weeklyOffDay === "string" ? result.weeklyOffDay : null);
       })
@@ -100,6 +106,29 @@ export default function AttendanceManagerPage() {
       });
     return () => { current = false; };
   }, [attendanceMonth, authenticated, refreshVersion]);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    let current = true;
+    fetch(`/api/branch-closures?month=${encodeURIComponent(attendanceMonth)}`)
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Unable to load branch closures");
+        if (current) setClosures(Array.isArray(result) ? result : []);
+      })
+      .catch((caught) => {
+        if (current) setError(caught instanceof Error ? caught.message : "Unable to load branch closures");
+      });
+    return () => { current = false; };
+  }, [attendanceMonth, authenticated, refreshVersion]);
+
+  const changeClosureDate = (date: string) => {
+    setSelectedDate(date);
+    if (date.slice(0, 7) !== attendanceMonth) {
+      setLoading(true);
+      setAttendanceMonth(date.slice(0, 7));
+    }
+  };
 
   const attendanceCalendarDays = useMemo(() => {
     const [year, month] = attendanceMonth.split("-").map(Number);
@@ -235,6 +264,16 @@ export default function AttendanceManagerPage() {
         </header>
 
         {(error || message) && <div role={error ? "alert" : "status"} className={`mb-4 rounded-lg border px-4 py-3 text-sm ${error ? "border-rose-200 bg-rose-50 text-rose-700" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>{error || message}</div>}
+
+        <div className="mb-6">
+          <BranchClosureControl
+            branches={branches}
+            date={selectedDate}
+            closures={closures}
+            onDateChange={changeClosureDate}
+            onClosuresChange={setClosures}
+          />
+        </div>
 
         <section className="rounded-xl border bg-white shadow-sm shadow-slate-100">
           <div className="flex flex-col justify-between gap-4 border-b p-5 sm:flex-row sm:items-center sm:p-6">

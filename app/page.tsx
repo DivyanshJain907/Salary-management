@@ -29,7 +29,8 @@ import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import InstallAppButton from "@/components/InstallAppButton";
-import { calculateLeaveDeduction } from "@/lib/salary";
+import BranchClosureControl from "@/components/BranchClosureControl";
+import { calculateLeaveDeduction, countDeductibleLeaveDays, type BranchClosureRecord } from "@/lib/salary";
 import {
   Bar,
   BarChart,
@@ -52,6 +53,7 @@ type Employee = {
   joiningDate?: string;
   totalLeaveAllowance?: number;
   primaryBranchId?: string | null;
+  assignedBranchIds?: string[];
   leaveDays?: number;
   unpaidLeaveDays?: number;
   leaveDeduction?: number;
@@ -156,7 +158,9 @@ export default function Home() {
   const [selectedDashboardMonth, setSelectedDashboardMonth] = useState(() => getAttendanceMonth(new Date()));
   const [dashboardPayments, setDashboardPayments] = useState<Array<{ employeeName: string; amount: number; date: string; method: string; status: string }>>([]);
   const [dashboardAdvances, setDashboardAdvances] = useState<Array<{ employeeName: string; amount: number; date: string; purpose: string; method: string; status: string }>>([]);
-  const [dashboardAttendance, setDashboardAttendance] = useState<Array<{ employeeName: string; date: string; status: string }>>([]);
+  const [dashboardAttendance, setDashboardAttendance] = useState<Array<{ employeeName: string; date: string; status: string; branchId?: string | null }>>([]);
+  const [dashboardClosures, setDashboardClosures] = useState<BranchClosureRecord[]>([]);
+  const [closureDate, setClosureDate] = useState(() => getAttendanceDate(new Date()));
   const [dashboardExpenses, setDashboardExpenses] = useState<Array<{ category: string; amount: number; date: string; description: string; status: string }>>([]);
   const [loadedDashboardMonth, setLoadedDashboardMonth] = useState("");
   const [dashboardErrorMonth, setDashboardErrorMonth] = useState("");
@@ -184,7 +188,7 @@ export default function Home() {
   const [showAttendanceForm, setShowAttendanceForm] = useState(false);
   const [editingAttendance, setEditingAttendance] = useState(false);
   const [attendanceForm, setAttendanceForm] = useState({ employeeName: "", date: new Date().toISOString().slice(0, 10), status: "Present", note: "" });
-  const [attendanceRecords, setAttendanceRecords] = useState<Array<{ _id: string; employeeName: string; date: string; status: string; note?: string }>>([]);
+  const [attendanceRecords, setAttendanceRecords] = useState<Array<{ _id: string; employeeName: string; date: string; status: string; note?: string; branchId?: string | null }>>([]);
   const [todayPresence, setTodayPresence] = useState<TodayPresenceSummary | null>(null);
   const [todayPresenceLoading, setTodayPresenceLoading] = useState(false);
   const [todayPresenceError, setTodayPresenceError] = useState("");
@@ -211,6 +215,7 @@ export default function Home() {
   const [paymentBalanceErrorKey, setPaymentBalanceErrorKey] = useState("");
   const [savingPayment, setSavingPayment] = useState(false);
   const [ledgerRecords, setLedgerRecords] = useState<Array<{ employeeName: string; salary: number; leaveAllowance: number; attendanceMonth: string; presentDays: number; totalAttendanceDays: number; leaveDays: number; unpaidLeaveDays: number; leaveDeduction: number; netSalary: number; totalAdvances: number; totalPayments: number; remainingSalary: number; transactions: Array<{ type: string; amount: number; date: string; description: string; status: string }> }>>([]);
+  const [payrollClosures, setPayrollClosures] = useState<BranchClosureRecord[]>([]);
   const [selectedLedgerEmployee, setSelectedLedgerEmployee] = useState("");
   const [selectedLedgerMonth, setSelectedLedgerMonth] = useState(() => getAttendanceMonth(new Date()));
   const [loadedLedgerMonth, setLoadedLedgerMonth] = useState("");
@@ -241,7 +246,12 @@ export default function Home() {
   const allEmployees = useMemo(() => storedEmployees.map((employee) => {
     const paid = paymentRecords.filter((payment) => payment.employeeName === employee.name).reduce((total, payment) => total + payment.amount, 0);
     const advances = advanceRecords.filter((advance) => advance.employeeName === employee.name).reduce((total, advance) => total + advance.amount, 0);
-    const leaveDays = attendanceRecords.filter((record) => record.employeeName === employee.name && record.date.startsWith(payrollMonth) && ["Leave", "Absent"].includes(record.status)).length;
+    const employeeAttendance = attendanceRecords.filter((record) => record.employeeName === employee.name && record.date.startsWith(payrollMonth));
+    const leaveDays = countDeductibleLeaveDays(
+      employeeAttendance,
+      payrollClosures,
+      employee.primaryBranchId || branches[0]?._id,
+    );
     const { unpaidLeaveDays, leaveDeduction } = calculateLeaveDeduction(
       employee.salary || 0,
       employee.totalLeaveAllowance || 0,
@@ -260,7 +270,7 @@ export default function Home() {
       initials: employee.initials || employee.name.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase(),
       color: employee.color || "bg-blue-100 text-blue-700",
     };
-  }), [advanceRecords, attendanceRecords, payrollMonth, paymentRecords, storedEmployees]);
+  }), [advanceRecords, attendanceRecords, branches, payrollClosures, payrollMonth, paymentRecords, storedEmployees]);
   const filteredEmployees = useMemo(() => allEmployees.filter((employee) => employee.name.toLowerCase().includes(query.toLowerCase()) || employee.role.toLowerCase().includes(query.toLowerCase())), [allEmployees, query]);
   const filteredAdvanceRecords = useMemo(
     () => selectedAdvanceEmployee ? advanceRecords.filter((record) => record.employeeName === selectedAdvanceEmployee) : advanceRecords,
@@ -302,8 +312,13 @@ export default function Home() {
   const dashboardEmployees = useMemo(() => storedEmployees.map((employee) => {
     const paid = dashboardPayments.filter((payment) => payment.employeeName === employee.name).reduce((total, payment) => total + payment.amount, 0);
     const advances = dashboardAdvances.filter((advance) => advance.employeeName === employee.name).reduce((total, advance) => total + advance.amount, 0);
-    const leaveDays = dashboardAttendance.filter((record) => record.employeeName === employee.name && record.date.startsWith(selectedDashboardMonth) && ["Leave", "Absent"].includes(record.status)).length;
-    const { unpaidLeaveDays, leaveDeduction } = calculateLeaveDeduction(
+    const employeeAttendance = dashboardAttendance.filter((record) => record.employeeName === employee.name && record.date.startsWith(selectedDashboardMonth));
+    const leaveDays = countDeductibleLeaveDays(
+      employeeAttendance,
+      dashboardClosures,
+      employee.primaryBranchId || branches[0]?._id,
+    );
+    const { leaveDeduction } = calculateLeaveDeduction(
       employee.salary || 0,
       employee.totalLeaveAllowance || 0,
       leaveDays,
@@ -318,7 +333,7 @@ export default function Home() {
       initials: employee.initials || employee.name.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase(),
       color: employee.color || "bg-blue-100 text-blue-700",
     };
-  }), [dashboardAdvances, dashboardAttendance, dashboardPayments, selectedDashboardMonth, storedEmployees]);
+  }), [branches, dashboardAdvances, dashboardAttendance, dashboardClosures, dashboardPayments, selectedDashboardMonth, storedEmployees]);
   const dashboardFilteredEmployees = useMemo(() => dashboardEmployees.filter((employee) => employee.name.toLowerCase().includes(query.toLowerCase()) || employee.role.toLowerCase().includes(query.toLowerCase())), [dashboardEmployees, query]);
   const openWhatsAppMessage = (employeeName: string, message: string) => {
     const employee = allEmployees.find((item) => item.name === employeeName);
@@ -519,21 +534,24 @@ export default function Home() {
       fetch(`/api/advances${query}`),
       fetch(`/api/attendance${query}`),
       fetch(`/api/expenses${query}`),
+      fetch(`/api/branch-closures?month=${encodeURIComponent(selectedDashboardMonth)}`),
     ])
-      .then(async ([paymentsResponse, advancesResponse, attendanceResponse, expensesResponse]) => {
-        if (!paymentsResponse.ok || !advancesResponse.ok || !attendanceResponse.ok || !expensesResponse.ok) {
+      .then(async ([paymentsResponse, advancesResponse, attendanceResponse, expensesResponse, closuresResponse]) => {
+        if (!paymentsResponse.ok || !advancesResponse.ok || !attendanceResponse.ok || !expensesResponse.ok || !closuresResponse.ok) {
           throw new Error("Unable to load dashboard data for the selected month");
         }
-        const [payments, advances, attendance, expenses] = await Promise.all([
+        const [payments, advances, attendance, expenses, closures] = await Promise.all([
           paymentsResponse.json(),
           advancesResponse.json(),
           attendanceResponse.json(),
           expensesResponse.json(),
+          closuresResponse.json(),
         ]);
         if (!isCurrent) return;
         setDashboardPayments(payments);
         setDashboardAdvances(advances);
         setDashboardAttendance(attendance);
+        setDashboardClosures(closures);
         setDashboardExpenses(expenses);
         setLoadedDashboardMonth(selectedDashboardMonth);
         setDashboardErrorMonth("");
@@ -545,6 +563,20 @@ export default function Home() {
       });
     return () => { isCurrent = false; };
   }, [active, authenticated, dashboardRefreshVersion, selectedDashboardMonth]);
+  useEffect(() => {
+    if (!authenticated) return;
+    let isCurrent = true;
+    fetch(`/api/branch-closures?month=${encodeURIComponent(payrollMonth)}`)
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Unable to load current payroll closures");
+        if (isCurrent) setPayrollClosures(Array.isArray(result) ? result : []);
+      })
+      .catch((error) => {
+        if (isCurrent) showToast(error instanceof Error ? error.message : "Unable to load current payroll closures");
+      });
+    return () => { isCurrent = false; };
+  }, [authenticated, payrollMonth]);
   useEffect(() => {
       if (!authenticated || active !== "Reports & analytics") return;
       let isCurrent = true;
@@ -1023,6 +1055,24 @@ export default function Home() {
               <button onClick={() => setShowPayroll(true)} className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-700"><Plus size={16} /> Generate payroll</button>
             </div>
           </div>
+          <BranchClosureControl
+            branches={branches}
+            date={closureDate}
+            closures={dashboardClosures}
+            onDateChange={setClosureDate}
+            onClosuresChange={(closures) => {
+              setDashboardClosures(closures);
+              if (closureDate.slice(0, 7) === payrollMonth) {
+                fetch(`/api/branch-closures?month=${encodeURIComponent(payrollMonth)}`)
+                  .then(async (response) => {
+                    const result = await response.json();
+                    if (!response.ok) throw new Error(result.error || "Unable to refresh payroll closures");
+                    setPayrollClosures(Array.isArray(result) ? result : []);
+                  })
+                  .catch((error) => showToast(error instanceof Error ? error.message : "Unable to refresh payroll closures"));
+              }
+            }}
+          />
           {dashboardLoading
             ? <div role="status" className="rounded-xl border bg-white p-8 text-center text-sm text-slate-500">Loading dashboard data for {selectedDashboardMonth}...</div>
             : dashboardErrorMonth === selectedDashboardMonth

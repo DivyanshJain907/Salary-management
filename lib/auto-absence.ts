@@ -2,6 +2,7 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { AttendanceBranch } from "@/models/AttendanceBranch";
 import { Attendance, ensureAttendanceIndexes } from "@/models/Attendance";
 import { Employee } from "@/models/Employee";
+import { BranchClosure } from "@/models/BranchClosure";
 import { getIndiaAttendanceTime, isAttendanceCutoffReached } from "@/lib/attendance-time";
 
 type AutoAbsenceResult = {
@@ -37,6 +38,8 @@ async function createMissingAbsences(attendanceDate: string, now: Date): Promise
   if (branches.length === 0) return { attendanceDate, markedAbsent: 0, alreadyRecorded: 0, skippedDuplicateNames: 0, skippedWeeklyOff: true };
 
   const employees = await Employee.find().select("name primaryBranchId assignedBranchIds").lean<Array<{ name: string; primaryBranchId?: unknown; assignedBranchIds?: unknown[] }>>();
+  const closures = await BranchClosure.find({ date: attendanceDate }).select("branchId").lean();
+  const closedBranchIds = new Set(closures.map((closure) => String(closure.branchId)));
   const nameCounts = new Map<string, number>();
   for (const employee of employees) {
     const name = employee.name.trim();
@@ -51,6 +54,7 @@ async function createMissingAbsences(attendanceDate: string, now: Date): Promise
   for (const branch of branches) {
     if (branch.weeklyOffDay === weekday) continue;
     skippedWeeklyOff = false;
+    if (closedBranchIds.has(String(branch._id))) continue;
     for (const employee of employees) {
       const employeeName = employee.name.trim();
       if (!employeeName || (nameCounts.get(employeeName) || 0) > 1) continue;

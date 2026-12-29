@@ -6,7 +6,8 @@ import { Employee } from "@/models/Employee";
 import { Payment } from "@/models/Payment";
 import { PayrollRun } from "@/models/PayrollRun";
 import { requireAdminSession } from "@/lib/attendance";
-import { calculateLeaveDeduction } from "@/lib/salary";
+import { calculateLeaveDeduction, countDeductibleLeaveDays } from "@/lib/salary";
+import { BranchClosure } from "@/models/BranchClosure";
 
 export const runtime = "nodejs";
 
@@ -44,11 +45,20 @@ export async function POST(request: Request) {
       advanceFilter.branchId = branchId;
       paymentFilter.branchId = branchId;
     }
-    const [employees, attendance, advances, payments] = await Promise.all([
+    const [employees, attendance, advances, payments, closures] = await Promise.all([
       Employee.find(employeeFilter).lean(),
-      Attendance.find(attendanceFilter).lean(),
+      Attendance.find(attendanceFilter).lean<Array<{
+        employeeName: string;
+        date: string;
+        status: string;
+        branchId?: unknown;
+      }>>(),
       Advance.find(advanceFilter).lean(),
       Payment.find(paymentFilter).lean(),
+      BranchClosure.find({ date: new RegExp(`^${month}-`) }).select("date branchId").lean<Array<{
+        date: string;
+        branchId: unknown;
+      }>>(),
     ]);
 
     if (employees.length === 0) {
@@ -57,7 +67,12 @@ export async function POST(request: Request) {
 
     const paymentDate = new Date().toISOString().slice(0, 10);
     const calculations = employees.map((employee) => {
-      const leaveDays = attendance.filter((record) => record.employeeName === employee.name).length;
+      const employeeAttendance = attendance.filter((record) => record.employeeName === employee.name);
+      const leaveDays = countDeductibleLeaveDays(
+        employeeAttendance.map((record) => ({ ...record, branchId: record.branchId ? String(record.branchId) : null })),
+        closures.map((closure) => ({ date: closure.date, branchId: String(closure.branchId) })),
+        employee.primaryBranchId ? String(employee.primaryBranchId) : null,
+      );
       const { leaveDeduction } = calculateLeaveDeduction(
         employee.salary || 0,
         employee.totalLeaveAllowance || 0,
