@@ -9,7 +9,7 @@ export async function sendVerifiedAttendanceWhatsapp(input: {
   whatsappOptIn: boolean;
   eventType: "check_in" | "check_out";
   occurredAt: Date;
-  attendanceStatus?: "Present" | "Absent";
+  attendanceStatus?: "Present" | "Absent" | "Half day";
 }) : Promise<WhatsAppSendResult> {
   const accessToken = process.env.WHATSAPP_CLOUD_ACCESS_TOKEN;
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;

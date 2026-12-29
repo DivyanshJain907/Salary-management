@@ -377,7 +377,7 @@ export async function POST(request: Request) {
             employeeName: employee.name,
             date: attendanceDate,
             ...(branch._id ? { branchId: branch._id } : {}),
-            status: { $ne: "Absent" },
+            status: { $nin: ["Absent", "Half day"] },
           },
           {
             $set: {
@@ -411,7 +411,7 @@ export async function POST(request: Request) {
           whatsappOptIn: employee.whatsappOptIn === true,
           eventType,
           occurredAt: checkedInAt,
-          attendanceStatus: attendanceRecord.status === "Present" ? "Present" : "Absent",
+          attendanceStatus: attendanceRecord.status === "Present" ? "Present" : attendanceRecord.status === "Half day" ? "Half day" : "Absent",
         });
         if (whatsappStatus.status === "skipped" && whatsappStatus.reason === "not_configured" && employee.whatsappOptIn === true) {
           const digits = (employee.phone || "").replace(/\D/g, "");

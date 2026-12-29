@@ -9,7 +9,7 @@ import type { BranchClosureRecord } from "@/lib/salary";
 type Employee = { _id: string; employeeId?: string; name: string; role: string };
 type Branch = { _id: string; name: string };
 type AttendanceRecord = { _id: string; employeeName: string; date: string; status: string; note?: string };
-type AttendanceForm = { employeeName: string; date: string; status: "Present" | "Absent"; note: string };
+type AttendanceForm = { employeeName: string; date: string; status: "Present" | "Absent" | "Half day"; note: string };
 
 function getAttendanceDate(date: Date) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -188,7 +188,7 @@ export default function AttendanceManagerPage() {
     setAttendanceForm({
       employeeName: record?.employeeName || employeeName,
       date,
-      status: record?.status === "Present" ? "Present" : record ? "Absent" : "Present",
+      status: record?.status === "Half day" ? "Half day" : record?.status === "Present" ? "Present" : record ? "Absent" : "Present",
       note: record?.note || "",
     });
     setEditingAttendance(Boolean(record));
@@ -293,6 +293,7 @@ export default function AttendanceManagerPage() {
                 <h2 className="font-semibold">{new Date(`${attendanceMonth}-01T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" })}</h2>
                 <div className="flex flex-wrap gap-3 text-xs">
                   <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />Present</span>
+                  <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-sky-400" />Half day</span>
                   <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-rose-500" />Absent / Leave</span>
                   {weeklyOffDay && <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-amber-300" />Weekly Off</span>}
                 </div>
@@ -306,6 +307,8 @@ export default function AttendanceManagerPage() {
                     const isWeeklyOff = weeklyOffDay !== null && getAttendanceWeekday(date) === weeklyOffDay;
                     const tone = record?.status === "Present"
                       ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                      : record?.status === "Half day"
+                        ? "bg-sky-100 text-sky-900 hover:bg-sky-200"
                       : record?.status === "Absent" || record?.status === "Leave"
                         ? "bg-rose-100 text-rose-800 hover:bg-rose-200"
                         : isWeeklyOff
@@ -325,7 +328,7 @@ export default function AttendanceManagerPage() {
               {selectedDateIsWeeklyOff && <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4"><p className="text-sm font-semibold text-amber-900">Weekly Off</p><p className="mt-1 text-sm text-amber-800">The store is closed; automatic absence marking is skipped.</p></div>}
               {selectedAttendanceRecord
                 ? <div className="mt-4 rounded-lg border bg-white p-4">
-                  <p className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${selectedAttendanceRecord.status === "Present" ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}`}>{selectedAttendanceRecord.status}</p>
+                  <p className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${selectedAttendanceRecord.status === "Present" ? "bg-emerald-100 text-emerald-800" : selectedAttendanceRecord.status === "Half day" ? "bg-sky-100 text-sky-900" : "bg-rose-100 text-rose-800"}`}>{selectedAttendanceRecord.status}</p>
                   <p className="mt-3 text-xs font-medium uppercase tracking-wide text-slate-400">Reason / note</p>
                   <p className="mt-1 text-sm text-slate-700">{selectedAttendanceRecord.note || "No reason or note was recorded."}</p>
                   <button type="button" onClick={() => openAttendanceForm(selectedAttendanceRecord)} className="mt-4 rounded-lg border px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-50">Edit attendance</button>
@@ -344,7 +347,22 @@ export default function AttendanceManagerPage() {
             <div className="grid gap-4 p-5">
               <label className="block text-sm font-medium text-slate-700">Employee<select required disabled={editingAttendance} value={attendanceForm.employeeName} onChange={(event) => setAttendanceForm({ ...attendanceForm, employeeName: event.target.value })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2 outline-none focus:border-blue-500 disabled:bg-slate-100">{employees.map((employee) => <option key={employee._id} value={employee.name}>{employee.name}</option>)}</select></label>
               <label className="block text-sm font-medium text-slate-700">Date<input required disabled={editingAttendance} type="date" value={attendanceForm.date} onChange={(event) => setAttendanceForm({ ...attendanceForm, date: event.target.value })} className="mt-1 w-full rounded-lg border px-3 py-2 outline-none focus:border-blue-500 disabled:bg-slate-100" /></label>
-              <label className="block text-sm font-medium text-slate-700">Status<select required value={attendanceForm.status} onChange={(event) => setAttendanceForm({ ...attendanceForm, status: event.target.value === "Absent" ? "Absent" : "Present" })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2 outline-none focus:border-blue-500"><option value="Present">Present</option><option value="Absent">Absent</option></select></label>
+              <div>
+                <p className="text-sm font-medium text-slate-700">Status</p>
+                <div role="group" aria-label="Attendance status" className="mt-1 flex flex-wrap gap-2">
+                  {(["Present", "Absent", "Half day"] as const).map((status) => (
+                    <button
+                      key={status}
+                      type="button"
+                      aria-pressed={attendanceForm.status === status}
+                      onClick={() => setAttendanceForm({ ...attendanceForm, status })}
+                      className={`rounded-lg border px-3 py-2 text-sm font-medium ${attendanceForm.status === status ? status === "Half day" ? "border-sky-400 bg-sky-100 text-sky-900" : "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}
+                    >
+                      {status}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <label className="block text-sm font-medium text-slate-700">Reason / note<input value={attendanceForm.note} onChange={(event) => setAttendanceForm({ ...attendanceForm, note: event.target.value })} className="mt-1 w-full rounded-lg border px-3 py-2 outline-none focus:border-blue-500" /></label>
             </div>
             <div className="flex justify-end gap-3 border-t p-5"><button type="button" onClick={() => setShowAttendanceForm(false)} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700">Cancel</button><button disabled={saving} className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-60"><Save size={16} />{saving ? "Saving..." : "Save attendance"}</button></div>

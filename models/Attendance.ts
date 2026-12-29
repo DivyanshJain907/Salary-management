@@ -6,7 +6,7 @@ const attendanceSchema = new Schema(
     branchId: { type: Schema.Types.ObjectId, ref: "AttendanceBranch", default: null },
     branchName: { type: String, trim: true, default: "" },
     date: { type: String, required: true },
-    status: { type: String, enum: ["Present", "Absent"], required: true },
+    status: { type: String, enum: ["Present", "Absent", "Half day"], required: true },
     note: { type: String, trim: true, default: "" },
   },
   { timestamps: true },
@@ -14,7 +14,13 @@ const attendanceSchema = new Schema(
 
 attendanceSchema.index({ employeeName: 1, branchId: 1, date: 1 }, { unique: true });
 
-if (models.Attendance && (!models.Attendance.schema.path("branchId") || !models.Attendance.schema.path("branchName"))) {
+const hasHalfDayStatus = models.Attendance?.schema.path("status")?.enumValues.includes("Half day") === true;
+
+if (models.Attendance && (
+  !models.Attendance.schema.path("branchId")
+  || !models.Attendance.schema.path("branchName")
+  || !hasHalfDayStatus
+)) {
   deleteModel("Attendance");
 }
 

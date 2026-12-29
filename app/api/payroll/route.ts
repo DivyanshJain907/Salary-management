@@ -37,7 +37,7 @@ export async function POST(request: Request) {
     }
 
     const employeeFilter = branchId ? { $or: [{ primaryBranchId: branchId }, { assignedBranchIds: branchId }] } : {};
-    const attendanceFilter: Record<string, unknown> = { date: new RegExp(`^${month}-`), status: { $in: ["Leave", "Absent"] } };
+    const attendanceFilter: Record<string, unknown> = { date: new RegExp(`^${month}-`), status: { $in: ["Leave", "Absent", "Half day"] } };
     if (branchId) attendanceFilter.branchId = branchId;
     const advanceFilter: Record<string, unknown> = { date: new RegExp(`^${month}-`) };
     const paymentFilter: Record<string, unknown> = { date: new RegExp(`^${month}-`), status: "Completed" };

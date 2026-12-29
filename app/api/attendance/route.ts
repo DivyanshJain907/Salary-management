@@ -50,8 +50,8 @@ export async function POST(request: Request) {
     const note = typeof body.note === "string" ? body.note.trim() : "";
     const branchId = typeof body.branchId === "string" && Types.ObjectId.isValid(body.branchId) ? body.branchId : null;
 
-    if (!employeeName || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !["Present", "Absent"].includes(status)) {
-      return NextResponse.json({ error: "Employee, date, and status must be Present or Absent" }, { status: 400 });
+    if (!employeeName || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !["Present", "Absent", "Half day"].includes(status)) {
+      return NextResponse.json({ error: "Employee, date, and status must be Present, Absent, or Half day" }, { status: 400 });
     }
 
     await connectToDatabase();

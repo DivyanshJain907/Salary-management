@@ -30,7 +30,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import InstallAppButton from "@/components/InstallAppButton";
 import BranchClosureControl from "@/components/BranchClosureControl";
-import { calculateLeaveDeduction, countDeductibleLeaveDays, type BranchClosureRecord } from "@/lib/salary";
+import { calculateLeaveDeduction, countDeductibleLeaveDays, countPresentDays, type BranchClosureRecord } from "@/lib/salary";
 import {
   Bar,
   BarChart,
@@ -113,7 +113,6 @@ const navGroups = [
   {
     label: "PAYROLL",
     items: [
-      { label: "Salary management", icon: ReceiptIndianRupee },
       { label: "Advances", icon: WalletCards },
       { label: "Payments", icon: CreditCard },
       { label: "Employee ledger", icon: FileText },
@@ -300,8 +299,11 @@ export default function Home() {
       salaryDue: period.ledger.reduce((total, record) => total + record.remainingSalary, 0),
       advances: period.advances.reduce((total, record) => total + record.amount, 0),
       expenses: period.expenses.reduce((total, record) => total + record.amount, 0),
-      presentDays: period.attendance.filter((record) => record.status === "Present").length,
-      absentAndLeaveDays: period.attendance.filter((record) => ["Absent", "Leave"].includes(record.status)).length,
+      presentDays: countPresentDays(period.attendance),
+      absentAndLeaveDays: period.attendance.reduce(
+        (total, record) => total + (record.status === "Half day" ? 0.5 : ["Absent", "Leave"].includes(record.status) ? 1 : 0),
+        0,
+      ),
     });
     return { current: aggregate(reportPeriod), previous: aggregate(previousReportPeriod) };
   }, [previousReportPeriod, reportPeriod]);
@@ -779,7 +781,7 @@ export default function Home() {
     setAttendanceForm({
       employeeName,
       date,
-      status: existingRecord?.status === "Present" ? "Present" : existingRecord ? "Absent" : "Present",
+      status: existingRecord?.status === "Half day" ? "Half day" : existingRecord?.status === "Present" ? "Present" : existingRecord ? "Absent" : "Present",
       note: existingRecord?.note || "",
     });
     setEditingAttendance(Boolean(existingRecord));
@@ -800,7 +802,7 @@ export default function Home() {
         result,
         ...current.filter((record) => record.employeeName !== result.employeeName || record.date !== result.date),
       ]);
-      if (result.status === "Leave" || result.status === "Absent") {
+      if (result.status === "Leave" || result.status === "Absent" || result.status === "Half day") {
         openWhatsAppMessage(result.employeeName, `*Jain Sales Corporation*\n\nDear ${result.employeeName},\n\n*Attendance Notification*\nYour attendance has been recorded as *${result.status}* for ${result.date}.\n\nIf you believe this record needs correction, please contact the administration team.\n\nRegards,\n*Jain Sales Corporation*`);
       }
       setShowAttendanceForm(false);
@@ -1132,6 +1134,7 @@ export default function Home() {
                 <h3 className="font-semibold">{new Date(`${attendanceCalendarMonth}-01T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" })}</h3>
                 <div className="flex flex-wrap gap-3 text-xs">
                   <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />Present</span>
+                  <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-sky-400" />Half day</span>
                   <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-rose-500" />Absent / Leave</span>
                   {weeklyOffDay && <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-amber-300" />Weekly Off</span>}
                 </div>
@@ -1144,6 +1147,8 @@ export default function Home() {
                   const isWeeklyOff = weeklyOffDay !== null && getAttendanceWeekday(date) === weeklyOffDay;
                   const tone = record?.status === "Present"
                     ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                    : record?.status === "Half day"
+                      ? "bg-sky-100 text-sky-900 hover:bg-sky-200"
                     : record?.status === "Absent" || record?.status === "Leave"
                       ? "bg-rose-100 text-rose-800 hover:bg-rose-200"
                       : isWeeklyOff
@@ -1159,7 +1164,7 @@ export default function Home() {
               {selectedDateIsWeeklyOff && <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4"><p className="text-sm font-semibold text-amber-900">Weekly Off</p><p className="mt-1 text-sm text-amber-800">The store is closed; automatic absence marking is skipped.</p></div>}
               {selectedAttendanceRecord
                 ? <div className="mt-4 rounded-lg border bg-white p-4">
-                  <p className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${selectedAttendanceRecord.status === "Present" ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}`}>{selectedAttendanceRecord.status}</p>
+                  <p className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${selectedAttendanceRecord.status === "Present" ? "bg-emerald-100 text-emerald-800" : selectedAttendanceRecord.status === "Half day" ? "bg-sky-100 text-sky-900" : "bg-rose-100 text-rose-800"}`}>{selectedAttendanceRecord.status}</p>
                   <p className="mt-3 text-xs font-medium uppercase tracking-wide text-slate-400">Reason / note</p>
                   <p className="mt-1 text-sm text-slate-700">{selectedAttendanceRecord.note || "No reason or note was recorded."}</p>
                   <button type="button" onClick={() => openAttendanceForm(selectedAttendanceRecord)} className="mt-4 rounded-lg border px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-50">Edit attendance</button>
@@ -1537,7 +1542,22 @@ export default function Home() {
         <div className="mt-6 space-y-4">
           <label className="block text-sm font-medium text-slate-700">Employee<select required disabled={editingAttendance} value={attendanceForm.employeeName} onChange={(event) => setAttendanceForm({ ...attendanceForm, employeeName: event.target.value })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2 outline-none focus:border-blue-500 disabled:bg-slate-100">{allEmployees.map((employee) => <option key={employee.name} value={employee.name}>{employee.name}</option>)}</select></label>
           <label className="block text-sm font-medium text-slate-700">Date<input required disabled={editingAttendance} type="date" value={attendanceForm.date} onChange={(event) => setAttendanceForm({ ...attendanceForm, date: event.target.value })} className="mt-1 w-full rounded-lg border px-3 py-2 outline-none focus:border-blue-500 disabled:bg-slate-100" /></label>
-          <label className="block text-sm font-medium text-slate-700">Status<select required value={attendanceForm.status} onChange={(event) => setAttendanceForm({ ...attendanceForm, status: event.target.value })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2 outline-none focus:border-blue-500"><option>Present</option><option>Absent</option></select></label>
+          <div>
+            <p className="text-sm font-medium text-slate-700">Status</p>
+            <div role="group" aria-label="Attendance status" className="mt-1 flex flex-wrap gap-2">
+              {(["Present", "Absent", "Half day"] as const).map((status) => (
+                <button
+                  key={status}
+                  type="button"
+                  aria-pressed={attendanceForm.status === status}
+                  onClick={() => setAttendanceForm({ ...attendanceForm, status })}
+                  className={`rounded-lg border px-3 py-2 text-sm font-medium ${attendanceForm.status === status ? status === "Half day" ? "border-sky-400 bg-sky-100 text-sky-900" : "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}
+                >
+                  {status}
+                </button>
+              ))}
+            </div>
+          </div>
           <label className="block text-sm font-medium text-slate-700">Reason / note<input value={attendanceForm.note} onChange={(event) => setAttendanceForm({ ...attendanceForm, note: event.target.value })} className="mt-1 w-full rounded-lg border px-3 py-2 outline-none focus:border-blue-500" /></label>
         </div>
         <div className="mt-6 flex justify-end gap-3"><button type="button" onClick={() => { setShowAttendanceForm(false); setEditingAttendance(false); }} className="rounded-lg border px-4 py-2 text-sm font-medium">Cancel</button><button disabled={savingAttendance} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{savingAttendance ? "Saving..." : editingAttendance ? "Save changes" : "Save attendance"}</button></div>

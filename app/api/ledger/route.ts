@@ -6,7 +6,7 @@ import { Attendance } from "@/models/Attendance";
 import { Payment } from "@/models/Payment";
 import { getDatePrefixFilter, getRequestedMonth } from "@/lib/month-filter";
 import { requireAdminSession } from "@/lib/attendance";
-import { calculateLeaveDeduction, countDeductibleLeaveDays } from "@/lib/salary";
+import { calculateLeaveDeduction, countDeductibleLeaveDays, countPresentDays } from "@/lib/salary";
 import { BranchClosure } from "@/models/BranchClosure";
 
 export const runtime = "nodejs";
@@ -60,7 +60,7 @@ export async function GET(request: Request) {
       const employeeAdvances = advances.filter((item) => item.employeeName === name);
       const employeePayments = payments.filter((item) => item.employeeName === name);
       const monthAttendance = attendance.filter((item) => item.employeeName === name && item.date.startsWith(payrollMonth));
-      const presentDays = monthAttendance.filter((item) => item.status === "Present").length;
+      const presentDays = countPresentDays(monthAttendance);
       const leaveDays = countDeductibleLeaveDays(
         monthAttendance.map((record) => ({ ...record, branchId: record.branchId ? String(record.branchId) : null })),
         closures.map((closure) => ({ date: closure.date, branchId: String(closure.branchId) })),

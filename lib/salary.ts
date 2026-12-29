@@ -33,15 +33,29 @@ export function calculateLeaveDeduction(
   return { unpaidLeaveDays, leaveDeduction };
 }
 
+export function countPresentDays(attendance: Array<{ status: string }>) {
+  return attendance.reduce(
+    (presentDays, record) => presentDays + (record.status === "Present" ? 1 : record.status === "Half day" ? 0.5 : 0),
+    0,
+  );
+}
+
 export function countDeductibleLeaveDays(
   attendance: LeaveAttendanceRecord[],
   closures: BranchClosureRecord[],
   fallbackBranchId?: string | null,
 ) {
   const closedBranchDates = new Set(closures.map((closure) => `${closure.date}:${closure.branchId}`));
-  return attendance.filter((record) => {
-    if (!["Leave", "Absent"].includes(record.status)) return false;
+  return attendance.reduce((leaveDays, record) => {
+    const leaveUnits = record.status === "Half day"
+      ? 0.5
+      : ["Leave", "Absent"].includes(record.status)
+        ? 1
+        : 0;
+    if (leaveUnits === 0) return leaveDays;
     const branchId = record.branchId || fallbackBranchId;
-    return !branchId || !closedBranchDates.has(`${record.date}:${branchId}`);
-  }).length;
+    return branchId && closedBranchDates.has(`${record.date}:${branchId}`)
+      ? leaveDays
+      : leaveDays + leaveUnits;
+  }, 0);
 }

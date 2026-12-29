@@ -589,6 +589,7 @@ export default function EmployeeAttendancePage() {
                   const weekdayName = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][weekday];
                   const isStoreClosed = shiftSchedule?.weeklyOffDay === weekdayName;
                   const present = record?.status === "Present";
+                  const halfDay = record?.status === "Half day";
                   return <div
                     key={date}
                     aria-label={`${date}: ${record?.status || (isStoreClosed ? "Store closed" : "No record")}`}
@@ -596,6 +597,8 @@ export default function EmployeeAttendancePage() {
                     className={`flex min-h-20 min-w-0 flex-col items-center rounded-lg border p-1 text-center sm:min-h-24 sm:p-2 ${
                       present
                         ? "border-emerald-200 bg-emerald-50"
+                        : halfDay
+                          ? "border-sky-200 bg-sky-50"
                         : record
                           ? "border-rose-200 bg-rose-50"
                           : isStoreClosed
@@ -605,7 +608,7 @@ export default function EmployeeAttendancePage() {
                   >
                     <span className={`text-xs font-semibold ${isToday ? "text-blue-700" : "text-slate-700"}`}>{day}</span>
                     {record
-                      ? <span className={`mt-1 text-[10px] font-semibold leading-tight sm:text-xs ${present ? "text-emerald-800" : "text-rose-800"}`}>{present ? "Present" : "Absent"}</span>
+                      ? <span className={`mt-1 text-[10px] font-semibold leading-tight sm:text-xs ${present ? "text-emerald-800" : halfDay ? "text-sky-800" : "text-rose-800"}`}>{record.status}</span>
                       : isStoreClosed
                         ? <span className="mt-1 text-[10px] font-semibold leading-tight text-amber-800 sm:text-xs">Store closed</span>
                         : <span className="mt-1 text-[10px] text-slate-300">—</span>}
@@ -617,6 +620,7 @@ export default function EmployeeAttendancePage() {
               {attendanceHistory.length === 0 && <p className="mt-3 text-center text-sm text-slate-500">No attendance records for this month yet.</p>}
               <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 border-t pt-3 text-xs text-slate-600">
                 <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-200" />Present</span>
+                <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-sky-200" />Half day</span>
                 <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-rose-200" />Absent</span>
                 <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-amber-200" />Store closed</span>
                 <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-slate-200" />No record</span>
