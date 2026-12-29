@@ -13,7 +13,7 @@ export async function GET() {
   try {
     await connectToDatabase();
     const [employees, branches, branch] = await Promise.all([
-      Employee.find({}).select("employeeId name role primaryBranchId assignedBranchIds").sort({ name: 1 }).lean(),
+      Employee.find({}).select("employeeId name role primaryBranchId assignedBranchIds joiningDate").sort({ name: 1 }).lean(),
       AttendanceBranch.find({ enabled: true }).select("name weeklyOffDay").sort({ name: 1 }).lean(),
       AttendanceBranch.findOne().select("weeklyOffDay").lean<{ weeklyOffDay?: string | null } | null>(),
     ]);
@@ -26,6 +26,7 @@ export async function GET() {
         role: employee.role,
         primaryBranchId: employee.primaryBranchId ? String(employee.primaryBranchId) : null,
         assignedBranchIds: (employee.assignedBranchIds || []).map(String),
+        joiningDate: employee.joiningDate || "",
       })),
       branches: branches.map((item) => ({ _id: String(item._id), name: item.name, weeklyOffDay: item.weeklyOffDay || null })),
       weeklyOffDay: branch?.weeklyOffDay || null,

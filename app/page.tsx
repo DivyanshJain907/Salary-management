@@ -57,6 +57,7 @@ type Employee = {
   leaveDays?: number;
   unpaidLeaveDays?: number;
   leaveDeduction?: number;
+  salaryForMonth?: number;
   adjustedSalary?: number;
   amount: string;
   status: string;
@@ -261,7 +262,7 @@ export default function Home() {
   const [settingsForm, setSettingsForm] = useState({ companyName: "Jain Sales Corporation", adminEmail: "", currency: "INR", payrollDay: "30" });
   const [savingSettings, setSavingSettings] = useState(false);
   const totalAmount = (records: Array<{ amount: number }>) => records.reduce((sum, record) => sum + record.amount, 0);
-  const payrollMonth = new Date().toISOString().slice(0, 7);
+  const payrollMonth = getAttendanceMonth(new Date());
   const previousPaymentMonth = getPreviousPayrollMonth(selectedPaymentMonth);
   const previousReportMonth = getPreviousPayrollMonth(selectedReportMonth);
   const reportKey = `${selectedReportMonth}:${reportRefreshVersion}:${dashboardRefreshVersion}`;
@@ -275,14 +276,16 @@ export default function Home() {
       employeeAttendance,
       payrollClosures,
       employee.primaryBranchId || branches[0]?._id,
+      employee.joiningDate,
     );
-    const { unpaidLeaveDays, leaveDeduction } = calculateLeaveDeduction(
+    const { salaryForMonth, unpaidLeaveDays, leaveDeduction } = calculateLeaveDeduction(
       employee.salary || 0,
       employee.totalLeaveAllowance || 0,
       leaveDays,
       payrollMonth,
+      employee.joiningDate,
     );
-    const adjustedSalary = Math.max((employee.salary || 0) - leaveDeduction, 0);
+    const adjustedSalary = Math.max(salaryForMonth - leaveDeduction, 0);
     return {
       ...employee,
       amount: employee.amount || `₹${(employee.salary || 0).toLocaleString("en-IN")}`,
@@ -290,6 +293,7 @@ export default function Home() {
       leaveDays,
       unpaidLeaveDays,
       leaveDeduction,
+      salaryForMonth,
       adjustedSalary,
       initials: employee.initials || employee.name.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase(),
       color: employee.color || "bg-blue-100 text-blue-700",
@@ -421,18 +425,21 @@ export default function Home() {
       employeeAttendance,
       dashboardClosures,
       employee.primaryBranchId || branches[0]?._id,
+      employee.joiningDate,
     );
-    const { leaveDeduction } = calculateLeaveDeduction(
+    const { salaryForMonth, leaveDeduction } = calculateLeaveDeduction(
       employee.salary || 0,
       employee.totalLeaveAllowance || 0,
       leaveDays,
       selectedDashboardMonth,
+      employee.joiningDate,
     );
-    const adjustedSalary = Math.max((employee.salary || 0) - leaveDeduction, 0);
+    const adjustedSalary = Math.max(salaryForMonth - leaveDeduction, 0);
     return {
       ...employee,
       amount: employee.amount || `₹${(employee.salary || 0).toLocaleString("en-IN")}`,
       status: paid + advances >= adjustedSalary && paid + advances > 0 ? "Paid" : paid + advances > 0 ? "Partial" : employee.status,
+      salaryForMonth,
       adjustedSalary,
       initials: employee.initials || employee.name.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase(),
       color: employee.color || "bg-blue-100 text-blue-700",
@@ -446,7 +453,7 @@ export default function Home() {
     const phone = digits.length === 10 ? `91${digits}` : digits;
     window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, "_blank", "noopener,noreferrer");
   };
-  const totalSalary = useMemo(() => allEmployees.reduce((total, employee) => total + (employee.salary || 0), 0), [allEmployees]);
+  const totalSalary = useMemo(() => allEmployees.reduce((total, employee) => total + (employee.salaryForMonth || 0), 0), [allEmployees]);
   const totalAdjustedSalary = useMemo(() => dashboardEmployees.reduce((total, employee) => total + (employee.adjustedSalary || 0), 0), [dashboardEmployees]);
   const totalPaymentAmount = useMemo(() => totalAmount(dashboardPayments), [dashboardPayments]);
   const totalAdvanceAmount = useMemo(() => totalAmount(dashboardAdvances), [dashboardAdvances]);
@@ -465,17 +472,19 @@ export default function Home() {
   }, [attendanceCalendarMonth]);
   const attendanceByDate = useMemo(() => {
     const recordsByDate = new Map<string, typeof attendanceRecords[number]>();
+    const joiningDate = storedEmployees.find((employee) => employee.name === attendanceEmployeeName)?.joiningDate;
     for (const record of attendanceRecords) {
       if (
         record.employeeName === attendanceEmployeeName
         && record.date.startsWith(attendanceCalendarMonth)
+        && (!joiningDate || record.date >= joiningDate)
         && !recordsByDate.has(record.date)
       ) {
         recordsByDate.set(record.date, record);
       }
     }
     return recordsByDate;
-  }, [attendanceRecords, attendanceCalendarMonth, attendanceEmployeeName]);
+  }, [attendanceRecords, attendanceCalendarMonth, attendanceEmployeeName, storedEmployees]);
   const selectedAttendanceRecord = attendanceByDate.get(selectedAttendanceDate);
   const selectedDateIsWeeklyOff = Boolean(weeklyOffDay && getAttendanceWeekday(selectedAttendanceDate) === weeklyOffDay);
   const paymentMethodData = useMemo(() => {

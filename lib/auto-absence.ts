@@ -4,6 +4,7 @@ import { Attendance, ensureAttendanceIndexes } from "@/models/Attendance";
 import { Employee } from "@/models/Employee";
 import { BranchClosure } from "@/models/BranchClosure";
 import { getIndiaAttendanceTime, isAttendanceCutoffReached } from "@/lib/attendance-time";
+import { isAttendanceDateOnOrAfterJoiningDate } from "@/lib/salary";
 
 type AutoAbsenceResult = {
   attendanceDate: string;
@@ -37,7 +38,12 @@ async function createMissingAbsences(attendanceDate: string, now: Date): Promise
   }).format(now);
   if (branches.length === 0) return { attendanceDate, markedAbsent: 0, alreadyRecorded: 0, skippedDuplicateNames: 0, skippedWeeklyOff: true };
 
-  const employees = await Employee.find().select("name primaryBranchId assignedBranchIds").lean<Array<{ name: string; primaryBranchId?: unknown; assignedBranchIds?: unknown[] }>>();
+  const employees = await Employee.find().select("name primaryBranchId assignedBranchIds joiningDate").lean<Array<{
+    name: string;
+    primaryBranchId?: unknown;
+    assignedBranchIds?: unknown[];
+    joiningDate?: string;
+  }>>();
   const closures = await BranchClosure.find({ date: attendanceDate }).select("branchId").lean();
   const closedBranchIds = new Set(closures.map((closure) => String(closure.branchId)));
   const nameCounts = new Map<string, number>();
@@ -57,7 +63,11 @@ async function createMissingAbsences(attendanceDate: string, now: Date): Promise
     if (closedBranchIds.has(String(branch._id))) continue;
     for (const employee of employees) {
       const employeeName = employee.name.trim();
-      if (!employeeName || (nameCounts.get(employeeName) || 0) > 1) continue;
+      if (
+        !employeeName
+        || (nameCounts.get(employeeName) || 0) > 1
+        || !isAttendanceDateOnOrAfterJoiningDate(attendanceDate, employee.joiningDate)
+      ) continue;
       const branchId = String(branch._id);
       const primaryBranchId = employee.primaryBranchId ? String(employee.primaryBranchId) : "";
       const assignedIds = (employee.assignedBranchIds || []).map(String);

@@ -6,7 +6,7 @@ import InstallAppButton from "@/components/InstallAppButton";
 import BranchClosureControl from "@/components/BranchClosureControl";
 import type { BranchClosureRecord } from "@/lib/salary";
 
-type Employee = { _id: string; employeeId?: string; name: string; role: string; primaryBranchId?: string | null };
+type Employee = { _id: string; employeeId?: string; name: string; role: string; primaryBranchId?: string | null; joiningDate?: string };
 type Branch = { _id: string; name: string };
 type AttendanceRecord = { _id: string; employeeName: string; date: string; status: string; note?: string; branchId?: string | null };
 type AttendanceForm = { employeeName: string; date: string; status: "Present" | "Absent" | "Half day"; note: string; branchId: string | null };
@@ -142,17 +142,19 @@ export default function AttendanceManagerPage() {
 
   const attendanceByDate = useMemo(() => {
     const recordsByDate = new Map<string, AttendanceRecord>();
+    const joiningDate = employees.find((employee) => employee.name === employeeName)?.joiningDate;
     for (const record of attendanceRecords) {
       if (
         record.employeeName === employeeName
         && record.date.startsWith(attendanceMonth)
+        && (!joiningDate || record.date >= joiningDate)
         && !recordsByDate.has(record.date)
       ) {
         recordsByDate.set(record.date, record);
       }
     }
     return recordsByDate;
-  }, [attendanceMonth, attendanceRecords, employeeName]);
+  }, [attendanceMonth, attendanceRecords, employeeName, employees]);
   const selectedAttendanceRecord = attendanceByDate.get(selectedDate);
   const selectedDateIsWeeklyOff = Boolean(weeklyOffDay && getAttendanceWeekday(selectedDate) === weeklyOffDay);
 

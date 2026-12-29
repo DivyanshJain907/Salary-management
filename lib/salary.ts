@@ -24,15 +24,37 @@ export function getDaysInMonth(month: string) {
   return new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
 }
 
+export function isAttendanceDateOnOrAfterJoiningDate(date: string, joiningDate?: string | null) {
+  return !joiningDate || date >= joiningDate;
+}
+
+export function calculateSalaryForMonth(monthlySalary: number, month: string, joiningDate?: string | null) {
+  const daysInMonth = getDaysInMonth(month);
+  if (!joiningDate) return monthlySalary;
+
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(joiningDate);
+  if (!match) throw new RangeError("Joining date must use the YYYY-MM-DD format");
+  const joiningMonth = `${match[1]}-${match[2]}`;
+  const joiningDay = Number(match[3]);
+  if (joiningDay < 1 || joiningDay > getDaysInMonth(joiningMonth)) {
+    throw new RangeError("Joining date must be a valid calendar date");
+  }
+  if (joiningMonth > month) return 0;
+  if (joiningMonth < month) return monthlySalary;
+  return monthlySalary * (daysInMonth - joiningDay + 1) / daysInMonth;
+}
+
 export function calculateLeaveDeduction(
   monthlySalary: number,
   leaveAllowance: number,
   leaveDays: number,
   month: string,
+  joiningDate?: string | null,
 ) {
+  const salaryForMonth = calculateSalaryForMonth(monthlySalary, month, joiningDate);
   const unpaidLeaveDays = Math.max(leaveDays - leaveAllowance, 0);
   const leaveDeduction = unpaidLeaveDays * (monthlySalary / getDaysInMonth(month));
-  return { unpaidLeaveDays, leaveDeduction };
+  return { salaryForMonth, unpaidLeaveDays, leaveDeduction };
 }
 
 export function countPresentDays(attendance: Array<{ status: string }>) {
@@ -73,18 +95,21 @@ export function countDeductibleLeaveDays(
   attendance: LeaveAttendanceRecord[],
   closures: BranchClosureRecord[],
   fallbackBranchId?: string | null,
+  joiningDate?: string | null,
 ) {
   const closedBranchDates = new Set(closures.map((closure) => `${closure.date}:${closure.branchId}`));
-  return latestAttendancePerDate(attendance).reduce((leaveDays, record) => {
-    const leaveUnits = record.status === "Half day"
-      ? 0.5
-      : ["Leave", "Absent"].includes(record.status)
-        ? 1
-        : 0;
-    if (leaveUnits === 0) return leaveDays;
-    const branchId = record.branchId || fallbackBranchId;
-    return branchId && closedBranchDates.has(`${record.date}:${branchId}`)
-      ? leaveDays
-      : leaveDays + leaveUnits;
-  }, 0);
+  return latestAttendancePerDate(attendance)
+    .filter((record) => isAttendanceDateOnOrAfterJoiningDate(record.date, joiningDate))
+    .reduce((leaveDays, record) => {
+      const leaveUnits = record.status === "Half day"
+        ? 0.5
+        : ["Leave", "Absent"].includes(record.status)
+          ? 1
+          : 0;
+      if (leaveUnits === 0) return leaveDays;
+      const branchId = record.branchId || fallbackBranchId;
+      return branchId && closedBranchDates.has(`${record.date}:${branchId}`)
+        ? leaveDays
+        : leaveDays + leaveUnits;
+    }, 0);
 }

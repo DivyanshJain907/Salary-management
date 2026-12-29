@@ -74,14 +74,16 @@ export async function POST(request: Request) {
         employeeAttendance.map((record) => ({ ...record, branchId: record.branchId ? String(record.branchId) : null })),
         closures.map((closure) => ({ date: closure.date, branchId: String(closure.branchId) })),
         employee.primaryBranchId ? String(employee.primaryBranchId) : null,
+        employee.joiningDate,
       );
-      const { leaveDeduction } = calculateLeaveDeduction(
+      const { salaryForMonth, leaveDeduction } = calculateLeaveDeduction(
         employee.salary || 0,
         employee.totalLeaveAllowance || 0,
         leaveDays,
         month,
+        employee.joiningDate,
       );
-      const netSalary = Math.max((employee.salary || 0) - leaveDeduction, 0);
+      const netSalary = Math.max(salaryForMonth - leaveDeduction, 0);
       const alreadyPaid = payments
         .filter((payment) => payment.employeeName === employee.name)
         .reduce((total, payment) => total + payment.amount, 0);
@@ -92,13 +94,14 @@ export async function POST(request: Request) {
 
       return {
         employee,
+        salaryForMonth,
         leaveDeduction,
         employeeAdvances,
         payable: Math.max(netSalary - totalPaid, 0),
       };
     });
 
-    const grossSalary = employees.reduce((total, employee) => total + (employee.salary || 0), 0);
+    const grossSalary = calculations.reduce((total, calculation) => total + calculation.salaryForMonth, 0);
     const leaveDeduction = calculations.reduce((total, calculation) => total + calculation.leaveDeduction, 0);
     const advancesPaid = calculations.reduce((total, calculation) => total + calculation.employeeAdvances, 0);
     const totalPayable = calculations.reduce((total, calculation) => total + calculation.payable, 0);

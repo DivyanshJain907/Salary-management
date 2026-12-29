@@ -60,11 +60,15 @@ export async function POST(request: Request) {
 
     await connectToDatabase();
     await ensureAttendanceIndexes();
-    const employee = await Employee.findOne({ name: employeeName }).select("primaryBranchId").lean<{
+    const employee = await Employee.findOne({ name: employeeName }).select("primaryBranchId joiningDate").lean<{
       primaryBranchId?: unknown;
+      joiningDate?: string;
     } | null>();
     if (managerAction && !employee) {
       return NextResponse.json({ error: "Select an existing employee" }, { status: 400 });
+    }
+    if (employee?.joiningDate && date < employee.joiningDate) {
+      return NextResponse.json({ error: "Attendance cannot be recorded before the employee's joining date" }, { status: 400 });
     }
     const existingRecord = hasBranchId
       ? null

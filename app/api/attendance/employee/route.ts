@@ -30,7 +30,7 @@ export async function GET(request: Request) {
   await connectToDatabase();
   await ensureMissingEmployeesAreAbsent();
   const [employee, events, devices] = await Promise.all([
-    Employee.findById(employeeId).select("name role employeeId primaryBranchId assignedBranchIds").lean<{ name: string; role?: string; employeeId?: string; primaryBranchId?: Types.ObjectId | null; assignedBranchIds?: Types.ObjectId[] } | null>(),
+    Employee.findById(employeeId).select("name role employeeId primaryBranchId assignedBranchIds joiningDate").lean<{ name: string; role?: string; employeeId?: string; primaryBranchId?: Types.ObjectId | null; assignedBranchIds?: Types.ObjectId[]; joiningDate?: string } | null>(),
     AttendanceEvent.find({ employeeId }).sort({ occurredAt: -1 }).limit(20).lean(),
     WebAuthnDevice.find({ employeeId })
       .select("status deviceName credentialDeviceType credentialBackedUp createdAt approvedAt")
@@ -46,8 +46,11 @@ export async function GET(request: Request) {
   const branch = await AttendanceBranch.findOne(branchFilter)
     .lean<{ _id: Types.ObjectId; name: string; shiftStart: string; shiftEnd: string; timezone: string; weeklyOffDay?: string | null } | null>();
   const attendanceDate = getIndiaAttendanceTime().date;
+  const hasJoined = Boolean(employee && (!employee.joiningDate || attendanceDate >= employee.joiningDate));
   const attendanceHistoryMonth = month || attendanceDate.slice(0, 7);
   const attendanceDayStart = new Date(`${attendanceDate}T00:00:00+05:30`);
+  const attendanceHistoryDateFilter: Record<string, unknown> = { $regex: `^${attendanceHistoryMonth}` };
+  if (employee?.joiningDate) attendanceHistoryDateFilter.$gte = employee.joiningDate;
   const [attendanceHistoryAvailable, latestVerifiedAttendanceEvent] = await Promise.all([
     employee
       ? Employee.countDocuments({ name: employee.name }).then((count) => count === 1)
@@ -71,7 +74,7 @@ export async function GET(request: Request) {
   const attendanceHistory = attendanceHistoryAvailable && employee
     ? await Attendance.find({
       employeeName: employee.name,
-      date: { $regex: `^${attendanceHistoryMonth}` },
+      date: attendanceHistoryDateFilter,
     }).sort({ date: -1 }).limit(31).lean()
     : [];
   const shiftStarted = !branch || hasShiftStarted(branch.shiftStart, branch.shiftEnd, branch.timezone);
@@ -87,7 +90,7 @@ export async function GET(request: Request) {
     hasWebAuthnDeviceHistory: devices.length > 0,
     hasPendingWebAuthnDevice: devices.some((device) => device.status === "pending_approval"),
     shiftStarted,
-    canCheckIn: shiftStarted && !latestVerifiedAttendanceEvent && !adminMarkedPresent,
+    canCheckIn: hasJoined && shiftStarted && !latestVerifiedAttendanceEvent && !adminMarkedPresent,
     canCheckOut: latestVerifiedAttendanceEvent
       ? latestVerifiedAttendanceEvent.eventType === "check_in"
       : adminMarkedPresent,
@@ -114,9 +117,13 @@ export async function POST(request: Request) {
     await connectToDatabase();
     await ensureAttendanceIndexes();
     const employee = await Employee.findById(employeeId)
-      .select("name phone whatsappOptIn primaryBranchId assignedBranchIds")
-      .lean<{ name: string; phone?: string; whatsappOptIn?: boolean; primaryBranchId?: Types.ObjectId | null; assignedBranchIds?: Types.ObjectId[] } | null>();
+      .select("name phone whatsappOptIn primaryBranchId assignedBranchIds joiningDate")
+      .lean<{ name: string; phone?: string; whatsappOptIn?: boolean; primaryBranchId?: Types.ObjectId | null; assignedBranchIds?: Types.ObjectId[]; joiningDate?: string } | null>();
     if (!employee) return NextResponse.json({ error: "Employee record not found" }, { status: 404 });
+    const attendanceDate = getIndiaAttendanceTime().date;
+    if (employee.joiningDate && attendanceDate < employee.joiningDate) {
+      return NextResponse.json({ error: "Attendance is not available before the employee's joining date" }, { status: 403 });
+    }
     const body = await request.json();
     const eventType = body.eventType === "check_out" ? "check_out" : "check_in";
     const assignedBranchIds = (employee.assignedBranchIds || []).map(String);
@@ -136,7 +143,6 @@ export async function POST(request: Request) {
         );
       }
     }
-    const attendanceDate = getIndiaAttendanceTime().date;
     const attendanceDayStart = new Date(`${attendanceDate}T00:00:00+05:30`);
     const [latestVerifiedAttendanceEvent, uniqueEmployeeName] = await Promise.all([
       AttendanceEvent.findOne({
