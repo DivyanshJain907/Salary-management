@@ -6,13 +6,17 @@ import { Employee } from "@/models/Employee";
 import { Payment } from "@/models/Payment";
 import { PayrollRun } from "@/models/PayrollRun";
 import { requireAdminSession } from "@/lib/attendance";
-import { calculateLeaveDeduction, countDeductibleLeaveDays } from "@/lib/salary";
+import { calculateAdvanceCarryForward, calculateLeaveDeduction, countDeductibleLeaveDays } from "@/lib/salary";
 import { BranchClosure } from "@/models/BranchClosure";
 
 export const runtime = "nodejs";
 
 const validMonth = /^\d{4}-\d{2}$/;
 const validMethods = ["Bank transfer", "UPI", "Cash"] as const;
+
+type CarryForwardRun = {
+  employeeCarryForwards?: Array<{ employeeId: unknown; balance: number }>;
+};
 
 export async function POST(request: Request) {
   const denied = await requireAdminSession();
@@ -45,7 +49,7 @@ export async function POST(request: Request) {
       advanceFilter.branchId = branchId;
       paymentFilter.branchId = branchId;
     }
-    const [employees, attendance, advances, payments, closures] = await Promise.all([
+    const [employees, attendance, advances, payments, closures, previousRun] = await Promise.all([
       Employee.find(employeeFilter).lean(),
       Attendance.find(attendanceFilter).sort({ date: -1, updatedAt: -1, createdAt: -1 }).lean<Array<{
         employeeName: string;
@@ -61,6 +65,10 @@ export async function POST(request: Request) {
         date: string;
         branchId: unknown;
       }>>(),
+      PayrollRun.findOne({ month: { $lt: month }, status: "Completed" })
+        .sort({ month: -1 })
+        .select("employeeCarryForwards")
+        .lean<CarryForwardRun>(),
     ]);
 
     if (employees.length === 0) {
@@ -90,14 +98,18 @@ export async function POST(request: Request) {
       const employeeAdvances = advances
         .filter((advance) => advance.employeeName === employee.name)
         .reduce((total, advance) => total + advance.amount, 0);
-      const totalPaid = alreadyPaid + employeeAdvances;
+      const carryForwardIn = previousRun?.employeeCarryForwards?.find(
+        (carry: { employeeId: unknown }) => String(carry.employeeId) === String(employee._id),
+      )?.balance || 0;
+      const carry = calculateAdvanceCarryForward(netSalary, carryForwardIn, employeeAdvances, alreadyPaid);
 
       return {
         employee,
         salaryForMonth,
         leaveDeduction,
         employeeAdvances,
-        payable: Math.max(netSalary - totalPaid, 0),
+        carryForwardOut: carry.advanceBalance,
+        payable: carry.remainingSalary,
       };
     });
 
@@ -114,6 +126,11 @@ export async function POST(request: Request) {
       leaveDeduction,
       advancesPaid,
       totalPayable,
+      employeeCarryForwards: calculations.map((calculation) => ({
+        employeeId: calculation.employee._id,
+        employeeName: calculation.employee.name,
+        balance: calculation.carryForwardOut,
+      })),
       status: "Processing",
     });
     runId = run._id;

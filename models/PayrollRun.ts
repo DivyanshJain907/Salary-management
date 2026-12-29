@@ -9,6 +9,14 @@ const payrollRunSchema = new Schema(
     leaveDeduction: { type: Number, required: true, min: 0 },
     advancesPaid: { type: Number, required: true, min: 0 },
     totalPayable: { type: Number, required: true, min: 0 },
+    employeeCarryForwards: {
+      type: [{
+        employeeId: { type: Schema.Types.ObjectId, ref: "Employee", required: true },
+        employeeName: { type: String, required: true },
+        balance: { type: Number, required: true, min: 0 },
+      }],
+      default: [],
+    },
     status: { type: String, enum: ["Processing", "Completed"], default: "Processing" },
   },
   { timestamps: true },

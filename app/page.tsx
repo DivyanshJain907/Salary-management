@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  ArrowDownRight,
   ArrowUpRight,
   Bell,
   CalendarDays,
@@ -10,17 +9,14 @@ import {
   CircleDollarSign,
   CreditCard,
   Download,
-  Ellipsis,
   FileText,
   LayoutDashboard,
   Menu,
-  MoreHorizontal,
   Plus,
   ReceiptIndianRupee,
   RefreshCw,
   Search,
   Settings,
-  ShieldCheck,
   Users,
   WalletCards,
   X,
@@ -72,6 +68,7 @@ type AttendanceFormData = {
   branchId: string | null;
 };
 type SalaryBalance = { employeeName: string; remainingSalary: number };
+type DashboardCarryForward = { employeeName: string; carryForwardDeduction: number };
 type TodayPresenceSummary = {
   date: string;
   totalPresent: number;
@@ -153,22 +150,16 @@ const navGroups = [
   },
 ];
 
-function StatCard({ title, value, change, icon: Icon, tone, onMore }: { title: string; value: string; change: string; icon: typeof Users; tone: string; onMore?: () => void }) {
-  const positive = !change.startsWith("-");
+function StatCard({ title, value, description, icon: Icon, tone }: { title: string; value: string; description: string; icon: typeof Users; tone: string }) {
   return (
-    <div className="rounded-xl border bg-white p-5 shadow-sm shadow-slate-100">
-      <div className="flex items-start justify-between">
-        <div className={`flex h-10 w-10 items-center justify-center rounded-lg ${tone}`}><Icon size={20} /></div>
-        <button onClick={onMore} className="text-slate-400 hover:text-slate-700" aria-label={`More options for ${title}`}><MoreHorizontal size={18} /></button>
+    <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md">
+      <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-blue-500 via-indigo-400 to-violet-400 opacity-80" />
+      <div className="flex items-center">
+        <div className={`flex h-11 w-11 items-center justify-center rounded-xl ring-1 ring-black/5 ${tone}`}><Icon size={20} /></div>
       </div>
-      <p className="mt-4 text-sm text-slate-500">{title}</p>
-      <div className="mt-1 flex items-end justify-between gap-2">
-        <p className="text-2xl font-semibold tracking-tight text-slate-900">{value}</p>
-        <span className={`mb-1 flex items-center gap-0.5 text-xs font-medium ${positive ? "text-emerald-600" : "text-rose-600"}`}>
-          {positive ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}{change}
-        </span>
-      </div>
-      <p className="mt-2 text-xs text-slate-400">vs. previous month</p>
+      <p className="mt-5 text-xs font-semibold uppercase tracking-wider text-slate-500">{title}</p>
+      <p className="mt-2 text-3xl font-bold tracking-tight text-slate-900">{value}</p>
+      <p className="mt-2 text-xs text-slate-500">{description}</p>
     </div>
   );
 }
@@ -183,6 +174,7 @@ export default function Home() {
   const [selectedDashboardMonth, setSelectedDashboardMonth] = useState(() => getAttendanceMonth(new Date()));
   const [dashboardPayments, setDashboardPayments] = useState<Array<{ employeeName: string; amount: number; date: string; method: string; status: string }>>([]);
   const [dashboardAdvances, setDashboardAdvances] = useState<Array<{ employeeName: string; amount: number; date: string; purpose: string; method: string; status: string }>>([]);
+  const [dashboardCarryForwards, setDashboardCarryForwards] = useState<DashboardCarryForward[]>([]);
   const [dashboardAttendance, setDashboardAttendance] = useState<Array<{ employeeName: string; date: string; status: string; branchId?: string | null }>>([]);
   const [dashboardClosures, setDashboardClosures] = useState<BranchClosureRecord[]>([]);
   const [closureDate, setClosureDate] = useState(() => getAttendanceDate(new Date()));
@@ -239,7 +231,7 @@ export default function Home() {
   const [loadedPaymentBalanceVersion, setLoadedPaymentBalanceVersion] = useState(-1);
   const [paymentBalanceErrorKey, setPaymentBalanceErrorKey] = useState("");
   const [savingPayment, setSavingPayment] = useState(false);
-  const [ledgerRecords, setLedgerRecords] = useState<Array<{ employeeName: string; salary: number; leaveAllowance: number; attendanceMonth: string; presentDays: number; totalAttendanceDays: number; leaveDays: number; unpaidLeaveDays: number; leaveDeduction: number; netSalary: number; totalAdvances: number; totalPayments: number; remainingSalary: number; transactions: Array<{ type: string; amount: number; date: string; description: string; status: string }> }>>([]);
+  const [ledgerRecords, setLedgerRecords] = useState<Array<{ employeeName: string; salary: number; leaveAllowance: number; attendanceMonth: string; presentDays: number; totalAttendanceDays: number; leaveDays: number; unpaidLeaveDays: number; leaveDeduction: number; netSalary: number; totalAdvances: number; totalPayments: number; carryForwardDeduction: number; advanceBalance: number; remainingSalary: number; transactions: Array<{ type: string; amount: number; date: string; description: string; status: string }> }>>([]);
   const [payrollClosures, setPayrollClosures] = useState<BranchClosureRecord[]>([]);
   const [selectedLedgerEmployee, setSelectedLedgerEmployee] = useState("");
   const [selectedLedgerMonth, setSelectedLedgerMonth] = useState(() => getAttendanceMonth(new Date()));
@@ -420,6 +412,7 @@ export default function Home() {
   const dashboardEmployees = useMemo(() => storedEmployees.map((employee) => {
     const paid = dashboardPayments.filter((payment) => payment.employeeName === employee.name).reduce((total, payment) => total + payment.amount, 0);
     const advances = dashboardAdvances.filter((advance) => advance.employeeName === employee.name).reduce((total, advance) => total + advance.amount, 0);
+    const carryForward = dashboardCarryForwards.find((record) => record.employeeName === employee.name)?.carryForwardDeduction || 0;
     const employeeAttendance = dashboardAttendance.filter((record) => record.employeeName === employee.name && record.date.startsWith(selectedDashboardMonth));
     const leaveDays = countDeductibleLeaveDays(
       employeeAttendance,
@@ -435,16 +428,18 @@ export default function Home() {
       employee.joiningDate,
     );
     const adjustedSalary = Math.max(salaryForMonth - leaveDeduction, 0);
+    const remainingSalary = Math.max(adjustedSalary - carryForward - paid - advances, 0);
     return {
       ...employee,
       amount: employee.amount || `₹${(employee.salary || 0).toLocaleString("en-IN")}`,
-      status: paid + advances >= adjustedSalary && paid + advances > 0 ? "Paid" : paid + advances > 0 ? "Partial" : employee.status,
+      status: remainingSalary === 0 && adjustedSalary > 0 ? "Paid" : paid + advances + carryForward > 0 ? "Partial" : employee.status,
       salaryForMonth,
       adjustedSalary,
+      remainingSalary,
       initials: employee.initials || employee.name.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase(),
       color: employee.color || "bg-blue-100 text-blue-700",
     };
-  }), [branches, dashboardAdvances, dashboardAttendance, dashboardClosures, dashboardPayments, selectedDashboardMonth, storedEmployees]);
+  }), [branches, dashboardAdvances, dashboardAttendance, dashboardCarryForwards, dashboardClosures, dashboardPayments, selectedDashboardMonth, storedEmployees]);
   const dashboardFilteredEmployees = useMemo(() => dashboardEmployees.filter((employee) => employee.name.toLowerCase().includes(query.toLowerCase()) || employee.role.toLowerCase().includes(query.toLowerCase())), [dashboardEmployees, query]);
   const openWhatsAppMessage = (employeeName: string, message: string) => {
     const employee = allEmployees.find((item) => item.name === employeeName);
@@ -453,15 +448,15 @@ export default function Home() {
     const phone = digits.length === 10 ? `91${digits}` : digits;
     window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, "_blank", "noopener,noreferrer");
   };
-  const totalSalary = useMemo(() => allEmployees.reduce((total, employee) => total + (employee.salaryForMonth || 0), 0), [allEmployees]);
-  const totalAdjustedSalary = useMemo(() => dashboardEmployees.reduce((total, employee) => total + (employee.adjustedSalary || 0), 0), [dashboardEmployees]);
+  const totalSalary = useMemo(() => dashboardEmployees.reduce((total, employee) => total + employee.salaryForMonth, 0), [dashboardEmployees]);
+  const totalPendingSalary = useMemo(() => dashboardEmployees.reduce((total, employee) => total + employee.remainingSalary, 0), [dashboardEmployees]);
   const totalPaymentAmount = useMemo(() => totalAmount(dashboardPayments), [dashboardPayments]);
   const totalAdvanceAmount = useMemo(() => totalAmount(dashboardAdvances), [dashboardAdvances]);
   const totalPaid = useMemo(() => totalPaymentAmount + totalAdvanceAmount, [totalAdvanceAmount, totalPaymentAmount]);
   const salaryOverviewData = useMemo(() => [
     { name: "Paid", value: totalPaid },
-    { name: "Pending", value: Math.max(totalAdjustedSalary - totalPaid, 0) },
-  ], [totalAdjustedSalary, totalPaid]);
+    { name: "Pending", value: totalPendingSalary },
+  ], [totalPaid, totalPendingSalary]);
   const attendanceCalendarDays = useMemo(() => {
     const [year, month] = attendanceCalendarMonth.split("-").map(Number);
     const firstDayOffset = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
@@ -487,13 +482,6 @@ export default function Home() {
   }, [attendanceRecords, attendanceCalendarMonth, attendanceEmployeeName, storedEmployees]);
   const selectedAttendanceRecord = attendanceByDate.get(selectedAttendanceDate);
   const selectedDateIsWeeklyOff = Boolean(weeklyOffDay && getAttendanceWeekday(selectedAttendanceDate) === weeklyOffDay);
-  const paymentMethodData = useMemo(() => {
-    const totals = dashboardPayments.reduce<Record<string, number>>((result, payment) => {
-      result[payment.method] = (result[payment.method] || 0) + payment.amount;
-      return result;
-    }, {});
-    return Object.entries(totals).map(([name, value]) => ({ name, value: totalPaymentAmount ? Math.round((value / totalPaymentAmount) * 100) : 0 }));
-  }, [dashboardPayments, totalPaymentAmount]);
   const logout = async () => {
     const response = await fetch("/api/auth/logout", { method: "POST" });
     if (!response.ok) {
@@ -656,21 +644,24 @@ export default function Home() {
       fetch(`/api/attendance${query}`),
       fetch(`/api/expenses${query}`),
       fetch(`/api/branch-closures?month=${encodeURIComponent(selectedDashboardMonth)}`),
+      fetch(`/api/ledger${query}`),
     ])
-      .then(async ([paymentsResponse, advancesResponse, attendanceResponse, expensesResponse, closuresResponse]) => {
-        if (!paymentsResponse.ok || !advancesResponse.ok || !attendanceResponse.ok || !expensesResponse.ok || !closuresResponse.ok) {
+      .then(async ([paymentsResponse, advancesResponse, attendanceResponse, expensesResponse, closuresResponse, ledgerResponse]) => {
+        if (!paymentsResponse.ok || !advancesResponse.ok || !attendanceResponse.ok || !expensesResponse.ok || !closuresResponse.ok || !ledgerResponse.ok) {
           throw new Error("Unable to load dashboard data for the selected month");
         }
-        const [payments, advances, attendance, expenses, closures] = await Promise.all([
+        const [payments, advances, attendance, expenses, closures, ledger] = await Promise.all([
           paymentsResponse.json(),
           advancesResponse.json(),
           attendanceResponse.json(),
           expensesResponse.json(),
           closuresResponse.json(),
+          ledgerResponse.json(),
         ]);
         if (!isCurrent) return;
         setDashboardPayments(payments);
         setDashboardAdvances(advances);
+        setDashboardCarryForwards(ledger);
         setDashboardAttendance(attendance);
         setDashboardClosures(closures);
         setDashboardExpenses(expenses);
@@ -953,6 +944,7 @@ export default function Home() {
       if (!response.ok) throw new Error(result.error || "Unable to save advance");
       setAdvanceRecords((current) => [result, ...current]);
       openWhatsAppMessage(result.employeeName, `*Jain Sales Corporation*\n\nDear ${result.employeeName},\n\n*Advance Payment Confirmation*\nAn advance payment has been recorded in your name.\n\nAmount: *₹${result.amount.toLocaleString("en-IN")}*\nDate: *${result.date}*\nPurpose: *${result.purpose}*\nPayment method: *${result.method}*\n\nPlease contact the administration team if you have any questions.\n\nRegards,\n*Jain Sales Corporation*`);
+      setDashboardRefreshVersion((current) => current + 1);
       await refreshLedger();
       setShowAdvanceForm(false);
       setAdvanceForm((current) => ({ ...current, amount: "", purpose: "" }));
@@ -1147,22 +1139,21 @@ export default function Home() {
             {group.items.map(({ label, icon: Icon }) => <button key={label} onClick={() => { setActive(label); setPanel(null); setSidebarOpen(false); }} className={`mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition ${active === label ? "bg-blue-50 font-medium text-blue-700" : "text-slate-600 hover:bg-slate-50"}`}><Icon size={17} />{label}</button>)}
           </div>)}
           <div className="mb-2 px-3 text-[10px] font-semibold tracking-widest text-slate-400">ADMINISTRATION</div>
-          <button onClick={() => { setActive("Audit logs"); setPanel(null); setSidebarOpen(false); }} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm ${active === "Audit logs" ? "bg-blue-50 font-medium text-blue-700" : "text-slate-600 hover:bg-slate-50"}`}><ShieldCheck size={17} />Audit logs</button>
           <button onClick={() => { setActive("Settings"); setPanel(null); setSidebarOpen(false); }} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm ${active === "Settings" ? "bg-blue-50 font-medium text-blue-700" : "text-slate-600 hover:bg-slate-50"}`}><Settings size={17} />Settings</button>
           <Link href="/attendance" className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-600 hover:bg-slate-50"><CalendarDays size={17} />Attendance verification</Link>
           <div className="px-3 py-2 sm:hidden"><InstallAppButton className="w-full" /></div>
         </nav>
-        <div className="m-3 rounded-xl bg-slate-50 p-3"><div className="flex items-center gap-3"><div className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-900 text-xs font-semibold text-white">DJ</div><div className="min-w-0"><p className="truncate text-sm font-medium">Divyansh Jain</p><p className="truncate text-xs text-slate-400">Super Admin</p></div><ChevronDown size={16} className="ml-auto text-slate-400" /></div></div>
+        <div className="m-3 rounded-xl bg-slate-50 p-3"><div className="flex items-center gap-3"><div className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-900 text-xs font-semibold text-white">AJ</div><div className="min-w-0"><p className="truncate text-sm font-medium">Akshita Jain</p><p className="truncate text-xs text-slate-400">Super Admin</p></div><ChevronDown size={16} className="ml-auto text-slate-400" /></div></div>
       </aside>
 
       <main className="lg:pl-64">
         <header className="sticky top-0 z-20 flex h-20 items-center justify-between border-b bg-white/95 px-4 backdrop-blur sm:px-8">
           <div className="flex items-center gap-3"><button className="text-slate-500 lg:hidden" onClick={() => setSidebarOpen(true)} aria-label="Open menu"><Menu size={22} /></button><div><p className="text-xs text-slate-400">{new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p><h1 className="text-lg font-semibold">{active}</h1></div></div>
-          <div className="flex items-center gap-3"><div onClick={() => setActive("Reports & analytics")} className="flex items-center gap-2 rounded-lg border bg-slate-50 px-3 py-2"><Search size={16} className="text-slate-400" /><input value={query} onFocus={() => setActive("Reports & analytics")} onChange={(event) => { setQuery(event.target.value); setActive("Reports & analytics"); }} placeholder="Search reports..." aria-label="Search reports and analytics" className="w-44 bg-transparent text-sm outline-none placeholder:text-slate-400" /></div><InstallAppButton className="hidden sm:inline-flex" /><button onClick={() => openPanel("Notifications")} className="relative rounded-lg p-2 text-slate-500 hover:bg-slate-50" aria-label={unreadNotificationCount ? `Notifications, ${unreadNotificationCount} unread` : "Notifications"}><Bell size={19} />{unreadNotificationCount > 0 && <span className="absolute -right-1 -top-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-semibold text-white">{unreadNotificationCount > 9 ? "9+" : unreadNotificationCount}</span>}</button><div className="hidden h-8 w-px bg-slate-200 sm:block" /><button onClick={() => openPanel("Account")} className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-50 text-sm font-semibold text-blue-700" aria-label="Open account menu">DJ</button></div>
+          <div className="flex items-center gap-3"><div onClick={() => setActive("Reports & analytics")} className="flex items-center gap-2 rounded-lg border bg-slate-50 px-3 py-2"><Search size={16} className="text-slate-400" /><input value={query} onFocus={() => setActive("Reports & analytics")} onChange={(event) => { setQuery(event.target.value); setActive("Reports & analytics"); }} placeholder="Search reports..." aria-label="Search reports and analytics" className="w-44 bg-transparent text-sm outline-none placeholder:text-slate-400" /></div><InstallAppButton className="hidden sm:inline-flex" /><button onClick={() => openPanel("Notifications")} className="relative rounded-lg p-2 text-slate-500 hover:bg-slate-50" aria-label={unreadNotificationCount ? `Notifications, ${unreadNotificationCount} unread` : "Notifications"}><Bell size={19} />{unreadNotificationCount > 0 && <span className="absolute -right-1 -top-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-semibold text-white">{unreadNotificationCount > 9 ? "9+" : unreadNotificationCount}</span>}</button><div className="hidden h-8 w-px bg-slate-200 sm:block" /><button onClick={() => openPanel("Account")} className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-50 text-sm font-semibold text-blue-700" aria-label="Open account menu">AJ</button></div>
         </header>
         <div className={`mx-auto max-w-[1500px] p-4 sm:p-8 ${active === "Dashboard" ? "" : "hidden"}`}>
           <div className="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-            <div><p className="mb-1 text-sm text-slate-500">Good morning, Divyansh</p><h2 className="text-2xl font-semibold tracking-tight">Payroll overview</h2><p className="mt-1 text-sm text-slate-500">Monthly figures and activity for the selected month.</p></div>
+            <div><p className="mb-1 text-sm text-slate-500">Good morning, Akshita</p><h2 className="text-2xl font-semibold tracking-tight">Payroll overview</h2><p className="mt-1 text-sm text-slate-500">Monthly figures and activity for the selected month.</p></div>
             <div className="flex flex-wrap items-end gap-3">
               <label className="text-xs font-medium text-slate-500">
                 Month &amp; year
@@ -1179,7 +1170,6 @@ export default function Home() {
                   className="mt-1 block rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 outline-none"
                 />
               </label>
-              <button onClick={() => setShowPayroll(true)} className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-700"><Plus size={16} /> Generate payroll</button>
             </div>
           </div>
           <BranchClosureControl
@@ -1206,31 +1196,25 @@ export default function Home() {
               ? <div role="alert" className="rounded-xl border border-rose-200 bg-white p-8 text-center text-sm text-rose-700">Unable to load dashboard data for {selectedDashboardMonth}. Change the month and try again.</div>
               : <>
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                  <StatCard title="Active employees" value={allEmployees.length.toString()} change="—" icon={Users} tone="bg-blue-50 text-blue-600" onMore={() => openPanel("Active employees")} />
-                  <StatCard title="Current monthly salary expense" value={`₹${totalSalary.toLocaleString("en-IN")}`} change="—" icon={ReceiptIndianRupee} tone="bg-violet-50 text-violet-600" onMore={() => openPanel("Monthly salary expense")} />
-                  <StatCard title="Salary paid this month" value={`₹${totalPaid.toLocaleString("en-IN")}`} change="—" icon={CreditCard} tone="bg-emerald-50 text-emerald-600" onMore={() => openPanel("Salary paid")} />
-                  <StatCard title="Pending salary this month" value={`₹${Math.max(totalAdjustedSalary - totalPaid, 0).toLocaleString("en-IN")}`} change="—" icon={WalletCards} tone="bg-amber-50 text-amber-600" onMore={() => openPanel("Pending salary")} />
+                  <StatCard title="Active employees" value={allEmployees.length.toLocaleString("en-IN")} description="Employees currently on the roster" icon={Users} tone="bg-blue-50 text-blue-600" />
+                  <StatCard title="Monthly salary expense" value={`₹${new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(totalSalary)}`} description="Base salary for the selected month" icon={ReceiptIndianRupee} tone="bg-violet-50 text-violet-600" />
+                  <StatCard title="Salary paid this month" value={`₹${new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(totalPaid)}`} description="Payments and advances recorded" icon={CreditCard} tone="bg-emerald-50 text-emerald-600" />
+                  <StatCard title="Pending salary this month" value={`₹${new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(totalPendingSalary)}`} description="Net salary still unpaid" icon={WalletCards} tone="bg-amber-50 text-amber-600" />
                 </div>
-                <div className="mt-6 grid gap-6 xl:grid-cols-[1.65fr_1fr]">
+                <div className="mt-6">
                   <section className="rounded-xl border bg-white p-5 shadow-sm shadow-slate-100">
                     <div className="mb-5 flex items-center justify-between"><div><h3 className="font-semibold">Salary overview</h3><p className="mt-1 text-xs text-slate-400">Paid vs pending in {selectedDashboardMonth}</p></div><button onClick={() => openPanel("Salary report")} className="flex items-center gap-1 text-xs font-medium text-blue-600">View report <ArrowUpRight size={14} /></button></div>
                     {totalSalary || totalPaid ? <div className="h-64"><ResponsiveContainer width="100%" height="100%"><BarChart data={salaryOverviewData}><CartesianGrid vertical={false} stroke="#f1f5f9" /><XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: "#94a3b8" }} /><YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: "#94a3b8" }} tickFormatter={(value) => `₹${value.toLocaleString("en-IN")}`} /><Tooltip formatter={(value: number) => [`₹${value.toLocaleString("en-IN")}`, "Amount"]} contentStyle={{ borderRadius: 8, border: "1px solid #e5e7eb", fontSize: 12 }} /><Bar dataKey="value" fill="#2563eb" radius={[5, 5, 0, 0]} barSize={48} /></BarChart></ResponsiveContainer></div> : <div className="flex h-64 items-center justify-center text-sm text-slate-400">Add employees and payments to view salary history.</div>}
                   </section>
-                  <section className="rounded-xl border bg-white p-5 shadow-sm shadow-slate-100">
-                    <div className="mb-4 flex items-center justify-between"><div><h3 className="font-semibold">Payment methods</h3><p className="mt-1 text-xs text-slate-400">Recorded payments in {selectedDashboardMonth}</p></div><button onClick={() => openPanel("Payment methods")} aria-label="More options" className="text-slate-400"><Ellipsis size={18} /></button></div>
-                    {paymentMethodData.length ? <div className="h-52"><ResponsiveContainer width="100%" height="100%"><BarChart data={paymentMethodData} layout="vertical" margin={{ left: 10, right: 20 }}><CartesianGrid horizontal={false} stroke="#f1f5f9" /><XAxis type="number" hide /><YAxis dataKey="name" type="category" axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: "#64748b" }} /><Tooltip cursor={{ fill: "#f8fafc" }} formatter={(value: number) => [`${value}%`, "Share"]} /><Bar dataKey="value" fill="#2563eb" radius={[0, 5, 5, 0]} barSize={18} /></BarChart></ResponsiveContainer></div> : <div className="flex h-52 items-center justify-center text-sm text-slate-400">No payments recorded this month.</div>}
-                    <div className="border-t pt-4 text-center text-xs text-slate-500">Total disbursed <strong className="ml-1 text-slate-900">₹{totalPaid.toLocaleString("en-IN")}</strong></div>
-                  </section>
                 </div>
                 <section className="mt-6 rounded-xl border bg-white shadow-sm shadow-slate-100">
                   <div className="flex flex-col justify-between gap-3 border-b p-5 sm:flex-row sm:items-center"><div><h3 className="font-semibold">Salary activity for {selectedDashboardMonth}</h3><p className="mt-1 text-xs text-slate-400">Employee salary status for the selected month</p></div><button onClick={exportEmployees} className="flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"><Download size={14} /> Export</button></div>
-                  <div className="overflow-x-auto"><table className="w-full min-w-[650px] text-left text-sm"><thead className="bg-slate-50 text-xs font-medium text-slate-500"><tr><th className="px-5 py-3">Employee</th><th className="px-5 py-3">Role</th><th className="px-5 py-3">Net salary</th><th className="px-5 py-3">Status</th><th className="px-5 py-3">Action</th></tr></thead><tbody className="divide-y">{dashboardFilteredEmployees.map((employee) => <tr key={employee.name} className="hover:bg-slate-50/70"><td className="px-5 py-4"><div className="flex items-center gap-3"><div className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold ${employee.color}`}>{employee.initials}</div><span className="font-medium">{employee.name}</span></div></td><td className="px-5 py-4 text-slate-500">{employee.role}</td><td className="px-5 py-4 font-medium">₹{employee.adjustedSalary.toLocaleString("en-IN")}</td><td className="px-5 py-4"><span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${employee.status === "Paid" ? "bg-emerald-50 text-emerald-700" : employee.status === "Pending" ? "bg-amber-50 text-amber-700" : "bg-blue-50 text-blue-700"}`}>{employee.status === "Paid" && <CheckCircle2 size={12} />}{employee.status}</span></td><td className="px-5 py-4"><button type="button" onClick={() => setSelectedEmployee(employee)} className="rounded-lg border px-3 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50" aria-label={`View ${employee.name}`}>View</button></td></tr>)}</tbody></table>{dashboardFilteredEmployees.length === 0 && <p className="p-8 text-center text-sm text-slate-500">No employees match your search.</p>}</div>
+                  <div className="overflow-x-auto"><table className="w-full min-w-[750px] text-left text-sm"><thead className="bg-slate-50 text-xs font-medium text-slate-500"><tr><th className="px-5 py-3">Employee</th><th className="px-5 py-3">Role</th><th className="px-5 py-3">Monthly salary</th><th className="px-5 py-3">Net salary</th><th className="px-5 py-3">Status</th><th className="px-5 py-3">Action</th></tr></thead><tbody className="divide-y">{dashboardFilteredEmployees.map((employee) => <tr key={employee.name} className="hover:bg-slate-50/70"><td className="px-5 py-4"><div className="flex items-center gap-3"><div className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold ${employee.color}`}>{employee.initials}</div><span className="font-medium">{employee.name}</span></div></td><td className="px-5 py-4 text-slate-500">{employee.role}</td><td className="px-5 py-4 text-slate-500">₹{(employee.salary || 0).toLocaleString("en-IN")}</td><td className="px-5 py-4 font-medium">₹{employee.adjustedSalary.toLocaleString("en-IN")}</td><td className="px-5 py-4"><span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${employee.status === "Paid" ? "bg-emerald-50 text-emerald-700" : employee.status === "Pending" ? "bg-amber-50 text-amber-700" : "bg-blue-50 text-blue-700"}`}>{employee.status === "Paid" && <CheckCircle2 size={12} />}{employee.status}</span></td><td className="px-5 py-4"><button type="button" onClick={() => setSelectedEmployee(employee)} className="rounded-lg border px-3 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50" aria-label={`View ${employee.name}`}>View</button></td></tr>)}</tbody></table>{dashboardFilteredEmployees.length === 0 && <p className="p-8 text-center text-sm text-slate-500">No employees match your search.</p>}</div>
                   <div className="flex items-center justify-between border-t px-5 py-3 text-xs text-slate-500"><span>Showing {dashboardFilteredEmployees.length} of {dashboardEmployees.length} employees</span><button onClick={() => { setActive("All employees"); setQuery(""); }} className="font-medium text-blue-600">View all employees →</button></div>
                 </section>
-                <div className="mt-6 grid gap-4 sm:grid-cols-3">
+                <div className="mt-6 grid gap-4 sm:grid-cols-2">
                   <div className="rounded-xl border bg-white p-4"><p className="text-xs text-slate-500">Advances this month</p><p className="mt-2 text-xl font-semibold">₹{totalAdvanceAmount.toLocaleString("en-IN")}</p><p className="mt-1 text-xs text-amber-600">{dashboardAdvances.length} recorded advances</p></div>
                   <div className="rounded-xl border bg-white p-4"><p className="text-xs text-slate-500">Staff expenses this month</p><p className="mt-2 text-xl font-semibold">₹{totalAmount(dashboardExpenses).toLocaleString("en-IN")}</p><p className="mt-1 text-xs text-slate-400">{dashboardExpenses.length} recorded expenses</p></div>
-                  <div className="rounded-xl border bg-white p-4"><p className="text-xs text-slate-500">Payroll status</p><p className="mt-2 flex items-center gap-2 text-xl font-semibold"><span className="h-2 w-2 rounded-full bg-slate-400" />No payroll data</p><p className="mt-1 text-xs text-slate-400">Add employees and payments to begin.</p></div>
                 </div>
               </>}
         </div>
@@ -1530,7 +1514,7 @@ export default function Home() {
                   return record ? (
                     <>
                       <p className="border-b px-6 py-3 text-sm text-slate-500">Ledger for {record.attendanceMonth}</p>
-                      <div className="grid gap-4 border-b p-6 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-9">
+                      <div className="grid gap-4 border-b p-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
                         <div><p className="text-xs text-slate-500">Present days</p><p className="mt-1 text-xl font-semibold">{record.presentDays}</p></div>
                         <div><p className="text-xs text-slate-500">Attendance days</p><p className="mt-1 text-xl font-semibold">{record.totalAttendanceDays}</p></div>
                         <div><p className="text-xs text-slate-500">Net salary</p><p className="mt-1 text-xl font-semibold">₹{record.netSalary.toLocaleString("en-IN")}</p></div>
@@ -1539,6 +1523,8 @@ export default function Home() {
                         <div><p className="text-xs text-slate-500">Unpaid leave</p><p className="mt-1 text-xl font-semibold">{record.unpaidLeaveDays} days</p></div>
                         <div><p className="text-xs text-slate-500">Leave deduction</p><p className="mt-1 text-xl font-semibold">₹{record.leaveDeduction.toLocaleString("en-IN")}</p></div>
                         <div><p className="text-xs text-slate-500">Paid incl. advances</p><p className="mt-1 text-xl font-semibold">₹{(record.totalPayments + record.totalAdvances).toLocaleString("en-IN")}</p></div>
+                        <div><p className="text-xs text-slate-500">Advance applied</p><p className="mt-1 text-xl font-semibold">₹{record.carryForwardDeduction.toLocaleString("en-IN")}</p></div>
+                        <div><p className="text-xs text-slate-500">Advance to carry forward</p><p className="mt-1 text-xl font-semibold">₹{record.advanceBalance.toLocaleString("en-IN")}</p></div>
                         <div><p className="text-xs text-slate-500">Salary left</p><p className="mt-1 text-xl font-semibold">₹{record.remainingSalary.toLocaleString("en-IN")}</p></div>
                       </div>
                       <div className="overflow-x-auto">
@@ -1789,7 +1775,7 @@ export default function Home() {
         </div>
       )}
       {showPayroll && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4"><div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl"><div className="flex items-start justify-between"><div><h3 className="text-lg font-semibold">Generate monthly payroll</h3><p className="mt-1 text-sm text-slate-500">Create and save salary payments for this month.</p></div><button onClick={() => setShowPayroll(false)} aria-label="Close dialog" className="text-slate-400"><X size={18} /></button></div><div className="mt-6 rounded-lg border bg-slate-50 p-4"><div className="flex justify-between text-sm"><span className="text-slate-500">Payroll period</span><strong>{payrollMonth}</strong></div><div className="mt-3 flex justify-between text-sm"><span className="text-slate-500">Active employees</span><strong>{allEmployees.length} employees</strong></div><div className="mt-3 flex justify-between text-sm"><span className="text-slate-500">Estimated gross</span><strong>₹{totalSalary.toLocaleString("en-IN")}</strong></div><p className="mt-3 text-xs text-slate-500">Leave deductions and advances already paid will be deducted before payments are created. A second run for this month is blocked.</p></div><label className="mt-5 block text-sm font-medium text-slate-700">Payment method<select value={payrollPaymentMethod} onChange={(event) => setPayrollPaymentMethod(event.target.value)} className="mt-1 w-full rounded-lg border bg-white px-3 py-2 outline-none focus:border-blue-500"><option>Bank transfer</option><option>UPI</option><option>Cash</option></select></label><div className="mt-6 flex justify-end gap-3"><button onClick={() => setShowPayroll(false)} disabled={savingPayroll} className="rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-50">Cancel</button><button onClick={generatePayroll} disabled={savingPayroll || allEmployees.length === 0} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{savingPayroll ? "Creating..." : "Generate records"}</button></div></div></div>}
-      {panel && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4" onClick={() => setPanel(null)}><div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl" onClick={(event) => event.stopPropagation()}><div className="flex items-start justify-between"><div><h3 className="text-lg font-semibold">{panel}</h3><p className="mt-1 text-sm text-slate-500">{panel === "Notifications" ? "Attendance manager updates for your workspace." : `This workspace is ready for ${panel.toLowerCase()}.`}</p></div><button onClick={() => setPanel(null)} aria-label="Close panel" className="text-slate-400"><X size={18} /></button></div><div className="mt-6 max-h-[60vh] space-y-3 overflow-y-auto">{panel === "Notifications" ? <>{notificationError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{notificationError}</p>}{notifications.length === 0 ? <p className="rounded-lg border bg-slate-50 p-4 text-sm text-slate-600">{notificationError ? "Notifications could not be loaded." : "No new notifications."}</p> : notifications.map((notification) => <article key={notification._id} className={`rounded-lg border p-4 ${notification.readAt ? "bg-white" : "border-blue-200 bg-blue-50/50"}`}><div className="flex items-start justify-between gap-3"><div><h4 className="text-sm font-semibold text-slate-900">{notification.title}</h4><p className="mt-1 text-sm text-slate-600">{notification.message}</p><time className="mt-2 block text-xs text-slate-400">{new Date(notification.createdAt).toLocaleString("en-IN")}</time></div>{!notification.readAt && <span className="rounded-full bg-blue-100 px-2 py-1 text-[10px] font-semibold text-blue-700">New</span>}</div></article>)}</> : <div className="rounded-lg border bg-slate-50 p-4 text-sm text-slate-600">{panel === "Account" ? "Signed in as Divyansh Jain, Super Admin." : "Use the navigation to continue managing this area."}</div>}</div><div className="mt-6 flex justify-end gap-3"><button onClick={() => setPanel(null)} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700">Done</button>{panel === "Account" && <button onClick={logout} className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700">Log out</button>}</div></div></div>}
+      {panel && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4" onClick={() => setPanel(null)}><div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl" onClick={(event) => event.stopPropagation()}><div className="flex items-start justify-between"><div><h3 className="text-lg font-semibold">{panel}</h3><p className="mt-1 text-sm text-slate-500">{panel === "Notifications" ? "Attendance manager updates for your workspace." : `This workspace is ready for ${panel.toLowerCase()}.`}</p></div><button onClick={() => setPanel(null)} aria-label="Close panel" className="text-slate-400"><X size={18} /></button></div><div className="mt-6 max-h-[60vh] space-y-3 overflow-y-auto">{panel === "Notifications" ? <>{notificationError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{notificationError}</p>}{notifications.length === 0 ? <p className="rounded-lg border bg-slate-50 p-4 text-sm text-slate-600">{notificationError ? "Notifications could not be loaded." : "No new notifications."}</p> : notifications.map((notification) => <article key={notification._id} className={`rounded-lg border p-4 ${notification.readAt ? "bg-white" : "border-blue-200 bg-blue-50/50"}`}><div className="flex items-start justify-between gap-3"><div><h4 className="text-sm font-semibold text-slate-900">{notification.title}</h4><p className="mt-1 text-sm text-slate-600">{notification.message}</p><time className="mt-2 block text-xs text-slate-400">{new Date(notification.createdAt).toLocaleString("en-IN")}</time></div>{!notification.readAt && <span className="rounded-full bg-blue-100 px-2 py-1 text-[10px] font-semibold text-blue-700">New</span>}</div></article>)}</> : <div className="rounded-lg border bg-slate-50 p-4 text-sm text-slate-600">{panel === "Account" ? "Signed in as Akshita Jain, Super Admin." : "Use the navigation to continue managing this area."}</div>}</div><div className="mt-6 flex justify-end gap-3"><button onClick={() => setPanel(null)} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700">Done</button>{panel === "Account" && <button onClick={logout} className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700">Log out</button>}</div></div></div>}
       {selectedEmployee && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4" onClick={() => setSelectedEmployee(null)}><div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl" onClick={(event) => event.stopPropagation()}><div className="flex items-start justify-between"><div><h3 className="text-lg font-semibold">{selectedEmployee.name}</h3><p className="mt-1 text-sm text-slate-500">{selectedEmployee.role}</p></div><button onClick={() => setSelectedEmployee(null)} aria-label="Close employee details" className="text-slate-400"><X size={18} /></button></div><div className="mt-6 grid grid-cols-2 gap-3 rounded-lg border bg-slate-50 p-4 text-sm"><span className="text-slate-500">Phone</span><strong className="text-right">{selectedEmployee.phone || "—"}</strong><span className="text-slate-500">Joining date</span><strong className="text-right">{selectedEmployee.joiningDate || "—"}</strong><span className="text-slate-500">Leave allowance</span><strong className="text-right">{selectedEmployee.totalLeaveAllowance || 0} days</strong><span className="text-slate-500">Unpaid leave</span><strong className="text-right">{selectedEmployee.unpaidLeaveDays || 0} days</strong><span className="text-slate-500">Leave deduction</span><strong className="text-right">₹{(selectedEmployee.leaveDeduction || 0).toLocaleString("en-IN")}</strong><span className="text-slate-500">Net salary</span><strong className="text-right">{selectedEmployee.amount}</strong><span className="text-slate-500">Status</span><strong className="text-right">{selectedEmployee.status}</strong></div><div className="mt-6 flex justify-end"><button onClick={() => setSelectedEmployee(null)} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white">Close</button></div></div></div>}
       {toast && <div role="status" className="fixed bottom-5 right-5 z-[60] rounded-lg bg-slate-900 px-4 py-3 text-sm text-white shadow-lg">{toast}</div>}
     </div>

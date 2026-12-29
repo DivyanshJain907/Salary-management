@@ -39,6 +39,14 @@ export function calculateSalaryForMonth(monthlySalary: number, month: string, jo
   if (joiningDay < 1 || joiningDay > getDaysInMonth(joiningMonth)) {
     throw new RangeError("Joining date must be a valid calendar date");
   }
+  const todayParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const today = `${todayParts.find((part) => part.type === "year")?.value}-${todayParts.find((part) => part.type === "month")?.value}-${todayParts.find((part) => part.type === "day")?.value}`;
+  if (joiningDate > today) return 0;
   if (joiningMonth > month) return 0;
   if (joiningMonth < month) return monthlySalary;
   return monthlySalary * (daysInMonth - joiningDay + 1) / daysInMonth;
@@ -55,6 +63,20 @@ export function calculateLeaveDeduction(
   const unpaidLeaveDays = Math.max(leaveDays - leaveAllowance, 0);
   const leaveDeduction = unpaidLeaveDays * (monthlySalary / getDaysInMonth(month));
   return { salaryForMonth, unpaidLeaveDays, leaveDeduction };
+}
+
+export function calculateAdvanceCarryForward(
+  netSalary: number,
+  carryForwardIn: number,
+  advancesPaid: number,
+  paymentsPaid: number,
+) {
+  const totalPaid = advancesPaid + paymentsPaid;
+  return {
+    carryForwardDeduction: Math.min(carryForwardIn, netSalary),
+    remainingSalary: Math.max(netSalary - carryForwardIn - totalPaid, 0),
+    advanceBalance: Math.max(carryForwardIn + totalPaid - netSalary, 0),
+  };
 }
 
 export function countPresentDays(attendance: Array<{ status: string }>) {
