@@ -9,6 +9,17 @@ import { getIndiaAttendanceTime, isAttendanceCutoffReached } from "@/lib/attenda
 
 type CaptureState = "idle" | "requesting" | "ready" | "failed";
 type AttendanceHistoryRecord = { date: string; status: string; note?: string };
+type SalarySummary = {
+  month: string;
+  salary: number;
+  leaveDeduction: number;
+  netSalary: number;
+  totalAdvances: number;
+  totalPayments: number;
+  carryForwardDeduction: number;
+  remainingSalary: number;
+  advanceBalance: number;
+};
 type ShiftSchedule = { name: string; shiftStart: string; shiftEnd: string; timezone: string; weeklyOffDay: string | null };
 type WebAuthnDeviceInfo = {
   status: "active" | "pending_approval" | "rejected" | "revoked" | "replaced";
@@ -20,6 +31,30 @@ function formatShiftTime(time: string) {
   if (!match) return time;
   const hour = Number(match[1]);
   return `${hour % 12 || 12}:${match[2]} ${hour >= 12 ? "PM" : "AM"}`;
+}
+
+function formatCurrency(amount: number) {
+  return new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    maximumFractionDigits: 2,
+  }).format(amount);
+}
+
+function getSalarySummaryItems(summary: SalarySummary): Array<[string, number]> {
+  const items: Array<[string, number]> = [
+    ["Monthly salary", summary.salary],
+    ["Leave deduction", summary.leaveDeduction],
+    ["After leave deduction", summary.netSalary],
+    ["Advances this month", summary.totalAdvances],
+    ["Payments received", summary.totalPayments],
+    ["Salary left", summary.remainingSalary],
+    ["Prior balance adjustment", summary.carryForwardDeduction],
+  ];
+  if (summary.advanceBalance > 0) {
+    items.push(["Outstanding advance balance", summary.advanceBalance]);
+  }
+  return items;
 }
 
 export default function EmployeeAttendancePage() {
@@ -44,6 +79,8 @@ export default function EmployeeAttendancePage() {
   const [selfieDescriptor, setSelfieDescriptor] = useState<number[]>([]);
   const [attendanceHistory, setAttendanceHistory] = useState<AttendanceHistoryRecord[]>([]);
   const [attendanceHistoryAvailable, setAttendanceHistoryAvailable] = useState(true);
+  const [salarySummary, setSalarySummary] = useState<SalarySummary | null>(null);
+  const [showSalaryDetails, setShowSalaryDetails] = useState(false);
   const [selectedAttendanceMonth, setSelectedAttendanceMonth] = useState(() => getIndiaAttendanceTime().date.slice(0, 7));
   const [canCheckIn, setCanCheckIn] = useState(false);
   const [canCheckOut, setCanCheckOut] = useState(false);
@@ -78,6 +115,7 @@ export default function EmployeeAttendancePage() {
           setEmployeeName(result.employee?.name || "");
           setAttendanceHistory(Array.isArray(result.attendanceHistory) ? result.attendanceHistory : []);
           setAttendanceHistoryAvailable(result.attendanceHistoryAvailable !== false);
+          setSalarySummary(result.salarySummary || null);
           setCanCheckIn(result.canCheckIn !== false);
           setCanCheckOut(result.canCheckOut === true);
           setShiftSchedule(result.branch ? {
@@ -118,6 +156,7 @@ export default function EmployeeAttendancePage() {
         const result = await response.json();
         setAttendanceHistory(Array.isArray(result.attendanceHistory) ? result.attendanceHistory : []);
         setAttendanceHistoryAvailable(result.attendanceHistoryAvailable !== false);
+        setSalarySummary(result.salarySummary || null);
         setCanCheckIn(result.canCheckIn !== false);
         setCanCheckOut(result.canCheckOut === true);
         setShiftSchedule(result.branch ? {
@@ -152,7 +191,10 @@ export default function EmployeeAttendancePage() {
       .then(async (response) => {
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "Unable to load attendance history");
-        if (current) setAttendanceHistory(Array.isArray(result.attendanceHistory) ? result.attendanceHistory : []);
+        if (current) {
+          setAttendanceHistory(Array.isArray(result.attendanceHistory) ? result.attendanceHistory : []);
+          setSalarySummary(result.salarySummary || null);
+        }
       })
       .catch((error) => {
         if (current) setEmployeeMessage(error instanceof Error ? error.message : "Unable to load attendance history");
@@ -181,6 +223,7 @@ export default function EmployeeAttendancePage() {
         const profile = await profileResponse.json();
         setAttendanceHistory(Array.isArray(profile.attendanceHistory) ? profile.attendanceHistory : []);
         setAttendanceHistoryAvailable(profile.attendanceHistoryAvailable !== false);
+        setSalarySummary(profile.salarySummary || null);
         setCanCheckIn(profile.canCheckIn !== false);
         setCanCheckOut(profile.canCheckOut === true);
         setShiftSchedule(profile.branch ? {
@@ -196,6 +239,7 @@ export default function EmployeeAttendancePage() {
         setHasWebAuthnDeviceHistory(profile.hasWebAuthnDeviceHistory === true);
         setHasPendingWebAuthnDevice(profile.hasPendingWebAuthnDevice === true);
       } catch {
+        setSalarySummary(null);
         setEmployeeMessage("Signed in, but attendance history could not be loaded.");
       }
     } catch (error) {
@@ -455,6 +499,18 @@ export default function EmployeeAttendancePage() {
     if (confirmed) await registerDevice();
   };
 
+  const handleLostPhone = async () => {
+    if (hasPendingWebAuthnDevice) {
+      setAttendanceMessage("Your replacement-device request is waiting for admin approval.");
+      return;
+    }
+    if (hasWebAuthnDeviceHistory) {
+      await requestReplacementDevice();
+      return;
+    }
+    await registerDevice();
+  };
+
   const logout = async () => {
     await fetch("/api/auth/employee/logout", { method: "POST" });
     setAuthenticated(false);
@@ -462,6 +518,8 @@ export default function EmployeeAttendancePage() {
     setCanCheckIn(false);
     setCanCheckOut(false);
     setShiftSchedule(null);
+    setSalarySummary(null);
+    setShowSalaryDetails(false);
     setShiftStarted(false);
     setEmployeeMessage("Signed out. Sign in again when you are ready.");
   };
@@ -503,7 +561,33 @@ export default function EmployeeAttendancePage() {
           <label className="mt-3 block text-sm font-medium">Password<input required type="password" value={loginPassword} onChange={(event) => setLoginPassword(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 font-normal outline-none focus:border-blue-500" /></label>
           {employeeMessage && <p className="mt-3 text-sm text-rose-600">{employeeMessage}</p>}
           <button disabled={loginLoading} className="mt-4 w-full rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-60">{loginLoading ? "Signing in..." : "Sign in"}</button>
-        </form> : <div className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900"><div><strong>Signed in.</strong><p className="mt-1">{employeeName || "Employee account"}</p>{employeeMessage && <p className="mt-1 text-amber-800">{employeeMessage}</p>}</div><button onClick={logout} className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs font-medium text-emerald-800"><LogOut size={14} />Sign out</button></div>}
+        </form> : <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+          <div className="min-w-32 flex-1"><strong>Signed in.</strong><p className="mt-1">{employeeName || "Employee account"}</p>{employeeMessage && <p className="mt-1 text-amber-800">{employeeMessage}</p>}</div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => void handleLostPhone()} disabled={registeringDevice || hasPendingWebAuthnDevice} className="rounded-md border border-red-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 disabled:cursor-not-allowed disabled:opacity-60">{hasPendingWebAuthnDevice ? "Request pending" : registeringDevice ? "Setting up..." : "Lost phone?"}</button>
+            <button type="button" onClick={() => setShowSalaryDetails((shown) => !shown)} aria-expanded={showSalaryDetails} className="rounded-md border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-emerald-800">{showSalaryDetails ? "Hide salary" : "Salary detail"}</button>
+            <button onClick={logout} className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-white px-2 py-1.5 text-xs font-medium text-emerald-800"><LogOut size={14} />Sign out</button>
+          </div>
+        </div>}
+
+        {authenticated && showSalaryDetails && <section className="mb-4 rounded-xl border bg-white p-5 shadow-sm">
+          <h2 className="font-semibold">Salary summary · {new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric", timeZone: "UTC" }).format(selectedMonthDate)}</h2>
+          {salarySummary?.month === selectedAttendanceMonth
+            ? <>
+              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {getSalarySummaryItems(salarySummary).map(([label, amount]) => (
+                  <div key={label} className={`rounded-lg border p-3 ${label === "Salary left" ? "border-blue-200 bg-blue-50" : "bg-slate-50"}`}>
+                    <p className="text-xs text-slate-500">{label}</p>
+                    <p className="mt-1 text-sm font-semibold text-slate-900">{formatCurrency(amount)}</p>
+                  </div>
+                ))}
+              </div>
+              <p className="mt-2 text-xs text-slate-500">Salary left is the month&apos;s salary after leave deductions, advances, payments, and any prior balance adjustment.</p>
+            </>
+            : !attendanceHistoryAvailable
+              ? <p className="mt-2 text-sm text-amber-700">Salary summary is unavailable because this employee name is shared by multiple accounts. Ask an administrator to review the employee records.</p>
+              : <p className="mt-2 text-sm text-slate-500">Loading salary summary...</p>}
+        </section>}
 
         <section className={`rounded-xl border bg-white p-5 shadow-sm ${authenticated ? "" : "pointer-events-none opacity-50"}`}>
           <h2 className="font-semibold">Today&apos;s verification</h2>
@@ -537,34 +621,6 @@ export default function EmployeeAttendancePage() {
           {!cutoffReached && shiftStarted && !canCheckIn && !canCheckOut && <p className="mt-3 text-center text-sm text-slate-500">Today&apos;s attendance check-in is complete.</p>}
           {cutoffReached && <p className="mt-3 text-center text-sm text-slate-500">Attendance closes at 11:59 AM IST. Contact an administrator for corrections.</p>}
         </section>
-        {authenticated && <section className="mt-4 rounded-xl border bg-white p-5 shadow-sm">
-          <h2 className="font-semibold">Passkey device</h2>
-          {webAuthnDevice?.status === "active"
-            ? <div className="mt-2 text-sm text-slate-600">
-              <p>Active passkey: {webAuthnDevice.deviceName}.</p>
-              {hasPendingWebAuthnDevice
-                ? <p className="mt-2 text-sm text-amber-700">Your replacement-device request is waiting for admin approval.</p>
-                : <button onClick={requestReplacementDevice} disabled={registeringDevice} className="mt-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60">
-                  {registeringDevice ? "Registering..." : "Set up my new device"}
-                </button>}
-              <p className="mt-2 text-xs text-slate-500">Use this if you changed or lost your phone. Admin approval is required before the new device can be used.</p>
-            </div>
-            : webAuthnDevice?.status === "pending_approval"
-              ? <p className="mt-2 text-sm text-amber-700">Your device request is waiting for admin approval. Attendance remains available on the current active device, if any.</p>
-              : <div className="mt-2 text-sm text-slate-600">
-                <p>{hasWebAuthnDeviceHistory ? "No active passkey is registered. A new device request requires admin approval." : "Register this device to enable attendance with passkey verification."}</p>
-                {!hasPendingWebAuthnDevice && <button
-                  onClick={hasWebAuthnDeviceHistory ? requestReplacementDevice : registerDevice}
-                  disabled={registeringDevice}
-                  className={hasWebAuthnDeviceHistory
-                    ? "mt-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60"
-                    : "mt-3 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-60"}
-                >
-                  {registeringDevice ? "Registering..." : hasWebAuthnDeviceHistory ? "Set up my new device" : "Register this device"}
-                </button>}
-                {hasPendingWebAuthnDevice && <p className="mt-2 text-sm text-amber-700">Your device request is waiting for admin approval.</p>}
-              </div>}
-        </section>}
         {authenticated && <section className="mt-4 rounded-xl border bg-white p-5 shadow-sm">
           <div className="flex items-center justify-between gap-3">
             <h2 className="font-semibold">My attendance</h2>

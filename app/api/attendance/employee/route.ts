@@ -6,6 +6,10 @@ import { AttendanceBranch } from "@/models/AttendanceBranch";
 import { AttendanceEvent } from "@/models/AttendanceEvent";
 import { Attendance, ensureAttendanceIndexes } from "@/models/Attendance";
 import { Employee } from "@/models/Employee";
+import { Advance } from "@/models/Advance";
+import { Payment } from "@/models/Payment";
+import { PayrollRun } from "@/models/PayrollRun";
+import { BranchClosure } from "@/models/BranchClosure";
 import { AttendanceVerification } from "@/models/AttendanceVerification";
 import { FaceEnrollment } from "@/models/FaceEnrollment";
 import { WebAuthnDevice } from "@/models/WebAuthnDevice";
@@ -17,7 +21,13 @@ import { randomUUID } from "crypto";
 import { Types } from "mongoose";
 import { sendVerifiedAttendanceWhatsapp } from "@/lib/whatsapp";
 import { getIndiaAttendanceTime, hasShiftStarted, isAttendanceCutoffReached } from "@/lib/attendance-time";
-import { getRequestedMonth } from "@/lib/month-filter";
+import { getDatePrefixFilter, getRequestedMonth } from "@/lib/month-filter";
+import {
+  calculateAdvanceCarryForward,
+  calculateLeaveDeduction,
+  countDeductibleLeaveDays,
+  latestAttendancePerDate,
+} from "@/lib/salary";
 
 export const runtime = "nodejs";
 
@@ -30,7 +40,17 @@ export async function GET(request: Request) {
   await connectToDatabase();
   await ensureMissingEmployeesAreAbsent();
   const [employee, events, devices] = await Promise.all([
-    Employee.findById(employeeId).select("name role employeeId primaryBranchId assignedBranchIds joiningDate").lean<{ name: string; role?: string; employeeId?: string; primaryBranchId?: Types.ObjectId | null; assignedBranchIds?: Types.ObjectId[]; joiningDate?: string } | null>(),
+    Employee.findById(employeeId).select("name role employeeId salary totalLeaveAllowance primaryBranchId assignedBranchIds joiningDate").lean<{
+      _id: Types.ObjectId;
+      name: string;
+      role?: string;
+      employeeId?: string;
+      salary?: number;
+      totalLeaveAllowance?: number;
+      primaryBranchId?: Types.ObjectId | null;
+      assignedBranchIds?: Types.ObjectId[];
+      joiningDate?: string;
+    } | null>(),
     AttendanceEvent.find({ employeeId }).sort({ occurredAt: -1 }).limit(20).lean(),
     WebAuthnDevice.find({ employeeId })
       .select("status deviceName credentialDeviceType credentialBackedUp createdAt approvedAt")
@@ -80,6 +100,64 @@ export async function GET(request: Request) {
       date: attendanceHistoryDateFilter,
     }).sort({ date: -1 }).limit(31).lean()
     : [];
+  let salarySummary = null;
+  if (attendanceHistoryAvailable && employee) {
+    const [monthAttendance, advances, payments, closures, previousRun] = await Promise.all([
+      Attendance.find({ employeeName: employee.name, ...getDatePrefixFilter(attendanceHistoryMonth) })
+        .sort({ date: -1, updatedAt: -1, createdAt: -1 })
+        .lean<Array<{ date: string; status: string; branchId?: unknown; updatedAt?: Date | string; createdAt?: Date | string }>>(),
+      Advance.find({ employeeName: employee.name, ...getDatePrefixFilter(attendanceHistoryMonth) })
+        .select("amount")
+        .lean<Array<{ amount: number }>>(),
+      Payment.find({ employeeName: employee.name, status: "Completed", ...getDatePrefixFilter(attendanceHistoryMonth) })
+        .select("amount")
+        .lean<Array<{ amount: number }>>(),
+      BranchClosure.find({ date: new RegExp(`^${attendanceHistoryMonth}-`) })
+        .select("date branchId")
+        .lean<Array<{ date: string; branchId: unknown }>>(),
+      PayrollRun.findOne({ month: { $lt: attendanceHistoryMonth }, status: "Completed" })
+        .sort({ month: -1 })
+        .select("employeeCarryForwards")
+        .lean<{ employeeCarryForwards?: Array<{ employeeId: unknown; balance: number }> } | null>(),
+    ]);
+    const latestMonthAttendance = latestAttendancePerDate(
+      monthAttendance.filter((record) => !employee.joiningDate || record.date >= employee.joiningDate),
+    );
+    const leaveDays = countDeductibleLeaveDays(
+      latestMonthAttendance.map((record) => ({
+        ...record,
+        branchId: record.branchId ? String(record.branchId) : null,
+      })),
+      closures.map((closure) => ({ date: closure.date, branchId: String(closure.branchId) })),
+      employee.primaryBranchId ? String(employee.primaryBranchId) : preferredBranchId,
+      employee.joiningDate,
+    );
+    const { salaryForMonth, leaveDeduction } = calculateLeaveDeduction(
+      employee.salary || 0,
+      employee.totalLeaveAllowance || 0,
+      leaveDays,
+      attendanceHistoryMonth,
+      employee.joiningDate,
+    );
+    const netSalary = Math.max(salaryForMonth - leaveDeduction, 0);
+    const totalAdvances = advances.reduce((total, advance) => total + advance.amount, 0);
+    const totalPayments = payments.reduce((total, payment) => total + payment.amount, 0);
+    const carryForwardIn = previousRun?.employeeCarryForwards?.find(
+      (carry) => String(carry.employeeId) === String(employee._id),
+    )?.balance || 0;
+    const carry = calculateAdvanceCarryForward(netSalary, carryForwardIn, totalAdvances, totalPayments);
+    salarySummary = {
+      month: attendanceHistoryMonth,
+      salary: salaryForMonth,
+      leaveDeduction,
+      netSalary,
+      totalAdvances,
+      totalPayments,
+      carryForwardDeduction: carry.carryForwardDeduction,
+      remainingSalary: carry.remainingSalary,
+      advanceBalance: carry.advanceBalance,
+    };
+  }
   const shiftStarted = !branch || hasShiftStarted(branch.shiftStart, branch.shiftEnd, branch.timezone);
   return NextResponse.json({
     employeeId,
@@ -98,6 +176,7 @@ export async function GET(request: Request) {
       ? latestVerifiedAttendanceEvent.eventType === "check_in"
       : adminMarkedPresent,
     attendanceHistoryAvailable,
+    salarySummary,
     attendanceHistory: attendanceHistory.map((record) => ({
       ...record,
       status: record.status === "Leave" ? "Absent" : record.status,
