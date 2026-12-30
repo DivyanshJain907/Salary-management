@@ -6,8 +6,8 @@ import InstallAppButton from "@/components/InstallAppButton";
 import BranchClosureControl from "@/components/BranchClosureControl";
 import type { BranchClosureRecord } from "@/lib/salary";
 
-type Employee = { _id: string; employeeId?: string; name: string; role: string; primaryBranchId?: string | null; joiningDate?: string };
-type Branch = { _id: string; name: string };
+type Employee = { _id: string; employeeId?: string; name: string; role: string; primaryBranchId?: string | null; assignedBranchIds?: string[]; joiningDate?: string };
+type Branch = { _id: string; name: string; weeklyOffDay?: string | null };
 type AttendanceRecord = { _id: string; employeeName: string; date: string; status: string; note?: string; branchId?: string | null };
 type AttendanceForm = { employeeName: string; date: string; status: "Present" | "Absent" | "Half day"; note: string; branchId: string | null };
 
@@ -39,8 +39,11 @@ export default function AttendanceManagerPage() {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [closures, setClosures] = useState<BranchClosureRecord[]>([]);
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
-  const [weeklyOffDay, setWeeklyOffDay] = useState<string | null>(null);
   const [employeeName, setEmployeeName] = useState("");
+  const selectedEmployee = employees.find((item) => item.name === employeeName);
+  const selectedBranchId = selectedEmployee?.primaryBranchId || selectedEmployee?.assignedBranchIds?.[0] || null;
+  const selectedBranch = branches.find((item) => item._id === selectedBranchId);
+  const weeklyOffDay = selectedBranch?.weeklyOffDay || null;
   const [attendanceMonth, setAttendanceMonth] = useState(() => getAttendanceMonth(new Date()));
   const [selectedDate, setSelectedDate] = useState(() => getAttendanceDate(new Date()));
   const [loading, setLoading] = useState(false);
@@ -82,7 +85,6 @@ export default function AttendanceManagerPage() {
         setEmployees(nextEmployees);
         setBranches(Array.isArray(result.branches) ? result.branches : []);
         setEmployeeName((selected) => selected || nextEmployees[0]?.name || "");
-        setWeeklyOffDay(typeof result.weeklyOffDay === "string" ? result.weeklyOffDay : null);
       })
       .catch((caught) => {
         if (current) setError(caught instanceof Error ? caught.message : "Unable to load employees");
@@ -157,6 +159,9 @@ export default function AttendanceManagerPage() {
   }, [attendanceMonth, attendanceRecords, employeeName, employees]);
   const selectedAttendanceRecord = attendanceByDate.get(selectedDate);
   const selectedDateIsWeeklyOff = Boolean(weeklyOffDay && getAttendanceWeekday(selectedDate) === weeklyOffDay);
+  const selectedDateIsStoreClosure = closures.some(
+    (closure) => closure.date === selectedDate && closure.branchId === selectedBranchId,
+  );
 
   const login = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -314,6 +319,7 @@ export default function AttendanceManagerPage() {
                   <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-sky-400" />Half day</span>
                   <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-rose-500" />Absent / Leave</span>
                   {weeklyOffDay && <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-amber-300" />Weekly Off</span>}
+                  {closures.some((closure) => closure.branchId === selectedBranchId) && <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-lg bg-amber-300" />Store Closed</span>}
                 </div>
               </div>
               {loading ? <p className="py-8 text-center text-sm text-slate-500">Loading attendance...</p> : (
@@ -323,16 +329,27 @@ export default function AttendanceManagerPage() {
                     if (!date) return <div key={`empty-${index}`} className="min-h-12 sm:min-h-16" />;
                     const record = attendanceByDate.get(date);
                     const isWeeklyOff = weeklyOffDay !== null && getAttendanceWeekday(date) === weeklyOffDay;
+                    const isStoreClosure = closures.some(
+                      (closure) => closure.date === date && closure.branchId === selectedBranchId,
+                    );
+                    const isStoreClosed = isWeeklyOff || isStoreClosure;
                     const tone = record?.status === "Present"
-                      ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                      ? isStoreClosed ? "bg-amber-100 text-amber-900 hover:bg-amber-200" : "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
                       : record?.status === "Half day"
-                        ? "bg-sky-100 text-sky-900 hover:bg-sky-200"
+                        ? isStoreClosed ? "bg-amber-100 text-amber-900 hover:bg-amber-200" : "bg-sky-100 text-sky-900 hover:bg-sky-200"
                       : record?.status === "Absent" || record?.status === "Leave"
-                        ? "bg-rose-100 text-rose-800 hover:bg-rose-200"
-                        : isWeeklyOff
+                        ? isStoreClosed ? "bg-amber-100 text-amber-900 hover:bg-amber-200" : "bg-rose-100 text-rose-800 hover:bg-rose-200"
+                        : isStoreClosed
                           ? "bg-amber-100 text-amber-900 hover:bg-amber-200"
                           : "bg-slate-50 text-slate-700 hover:bg-blue-50";
-                    return <button key={date} type="button" aria-label={`${date}${isWeeklyOff ? ", Weekly Off" : ""}${record ? `, ${record.status}` : ""}`} onClick={() => setSelectedDate(date)} className={`min-h-12 rounded-lg border p-1 text-sm transition sm:min-h-16 sm:p-2 ${tone} ${selectedDate === date ? "ring-2 ring-blue-500 ring-offset-1" : "border-transparent"}`}><span className="block">{Number(date.slice(-2))}</span>{record ? <span className="mt-1 block truncate text-[9px] font-semibold sm:text-[10px]">{record.status}</span> : isWeeklyOff && <span className="mt-1 block truncate text-[9px] font-semibold sm:text-[10px]">Weekly Off</span>}</button>;
+                    const closureLabel = isWeeklyOff && isStoreClosure
+                      ? "Weekly Off · Store Closed"
+                      : isWeeklyOff
+                        ? "Weekly Off"
+                        : isStoreClosure
+                          ? "Store Closed"
+                          : "";
+                    return <button key={date} type="button" aria-label={`${date}${closureLabel ? `, ${closureLabel}` : ""}${record ? `, ${record.status}` : ""}`} onClick={() => setSelectedDate(date)} className={`min-h-12 rounded-lg border p-1 text-sm transition sm:min-h-16 sm:p-2 ${tone} ${selectedDate === date ? "ring-2 ring-blue-500 ring-offset-1" : "border-transparent"}`}><span className="block">{Number(date.slice(-2))}</span>{closureLabel && <span className="mt-1 block truncate text-[9px] font-semibold sm:text-[10px]">{closureLabel}</span>}{record && <span className="block truncate text-[9px] font-semibold sm:text-[10px]">{record.status}</span>}</button>;
                   })}
                 </div>
               )}
@@ -343,7 +360,7 @@ export default function AttendanceManagerPage() {
             <aside className="rounded-xl border bg-slate-50 p-4 sm:p-5">
               <h2 className="font-semibold">{new Date(`${selectedDate}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}</h2>
               {employeeName ? <p className="mt-1 text-sm text-slate-500">{employeeName}</p> : <p className="mt-1 text-sm text-slate-500">Choose an employee to see their calendar.</p>}
-              {selectedDateIsWeeklyOff && <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4"><p className="text-sm font-semibold text-amber-900">Weekly Off</p><p className="mt-1 text-sm text-amber-800">The store is closed; automatic absence marking is skipped.</p></div>}
+              {(selectedDateIsWeeklyOff || selectedDateIsStoreClosure) && <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4"><p className="text-sm font-semibold text-amber-900">{selectedDateIsWeeklyOff && selectedDateIsStoreClosure ? "Weekly Off · Store Closed" : selectedDateIsWeeklyOff ? "Weekly Off" : "Store Closed"}</p><p className="mt-1 text-sm text-amber-800">{selectedBranch?.name || "This store"} is closed; absence that day will not reduce salary.</p></div>}
               {selectedAttendanceRecord
                 ? <div className="mt-4 rounded-lg border bg-white p-4">
                   <p className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${selectedAttendanceRecord.status === "Present" ? "bg-emerald-100 text-emerald-800" : selectedAttendanceRecord.status === "Half day" ? "bg-sky-100 text-sky-900" : "bg-rose-100 text-rose-800"}`}>{selectedAttendanceRecord.status}</p>
@@ -352,8 +369,8 @@ export default function AttendanceManagerPage() {
                   <button type="button" onClick={() => openAttendanceForm(selectedAttendanceRecord)} className="mt-4 rounded-lg border px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-50">Edit attendance</button>
                 </div>
                 : <div className="mt-4 rounded-lg border border-dashed bg-white p-4 text-sm text-slate-500">
-                  <p>{selectedDateIsWeeklyOff ? "No attendance record for this weekly off." : "No attendance record for this date."}</p>
-                  <button type="button" disabled={!employeeName} onClick={() => openAttendanceForm()} className="mt-3 rounded-lg border bg-white px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50">{selectedDateIsWeeklyOff ? "Record exception" : "Record for this date"}</button>
+                  <p>{selectedDateIsWeeklyOff || selectedDateIsStoreClosure ? "No attendance record for this store closure." : "No attendance record for this date."}</p>
+                  <button type="button" disabled={!employeeName} onClick={() => openAttendanceForm()} className="mt-3 rounded-lg border bg-white px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50">{selectedDateIsWeeklyOff || selectedDateIsStoreClosure ? "Record exception" : "Record for this date"}</button>
                 </div>}
             </aside>
           </div>

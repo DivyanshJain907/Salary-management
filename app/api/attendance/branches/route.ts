@@ -129,6 +129,14 @@ export async function DELETE(request: Request) {
     if (branchCount <= 1) return NextResponse.json({ error: "At least one attendance branch must remain" }, { status: 409 });
     const branch = await AttendanceBranch.findById(branchId).select("name").lean<{ name: string } | null>();
     if (!branch) return NextResponse.json({ error: "Branch not found" }, { status: 404 });
+    const assignedEmployees = await Employee.countDocuments({
+      $or: [{ primaryBranchId: branchId }, { assignedBranchIds: branchId }],
+    });
+    if (assignedEmployees > 0) {
+      return NextResponse.json({
+        error: "This store has assigned employees. Reassign or remove those employees before deleting the store.",
+      }, { status: 409 });
+    }
     await AttendanceBranch.deleteOne({ _id: branchId });
     await Employee.updateMany(
       { assignedBranchIds: branchId },

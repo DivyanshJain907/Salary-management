@@ -60,8 +60,9 @@ export async function POST(request: Request) {
 
     await connectToDatabase();
     await ensureAttendanceIndexes();
-    const employee = await Employee.findOne({ name: employeeName }).select("primaryBranchId joiningDate").lean<{
+    const employee = await Employee.findOne({ name: employeeName }).select("primaryBranchId assignedBranchIds joiningDate").lean<{
       primaryBranchId?: unknown;
+      assignedBranchIds?: unknown[];
       joiningDate?: string;
     } | null>();
     if (managerAction && !employee) {
@@ -70,25 +71,27 @@ export async function POST(request: Request) {
     if (employee?.joiningDate && date < employee.joiningDate) {
       return NextResponse.json({ error: "Attendance cannot be recorded before the employee's joining date" }, { status: 400 });
     }
+    const employeeBranchId = employee?.primaryBranchId
+      ? String(employee.primaryBranchId)
+      : (employee?.assignedBranchIds || []).map(String)[0] || null;
+    if (employee && !employeeBranchId) {
+      return NextResponse.json({ error: "This employee is not assigned to a store. Select a store assignment before recording attendance." }, { status: 409 });
+    }
     const existingRecord = hasBranchId
       ? null
       : await Attendance.findOne({ employeeName, date })
         .sort({ updatedAt: -1, createdAt: -1 })
         .select("branchId")
         .lean<{ branchId?: unknown } | null>();
-    let resolvedBranchId = hasBranchId
+    const resolvedBranchId = hasBranchId
       ? requestedBranchId
       : existingRecord
         ? existingRecord.branchId ? String(existingRecord.branchId) : null
-        : employee?.primaryBranchId ? String(employee.primaryBranchId) : null;
+        : employeeBranchId;
     let branch: { _id: Types.ObjectId; name: string; enabled: boolean } | null = null;
     if (resolvedBranchId) {
       branch = await AttendanceBranch.findById(resolvedBranchId).select("name enabled").lean<{ _id: Types.ObjectId; name: string; enabled: boolean } | null>();
       if (!branch) return NextResponse.json({ error: "Selected branch was not found" }, { status: 400 });
-    }
-    if (!hasBranchId && !existingRecord && !employee?.primaryBranchId && !branch) {
-      branch = await AttendanceBranch.findOne({ enabled: true }).select("name enabled").lean<{ _id: Types.ObjectId; name: string; enabled: boolean } | null>();
-      resolvedBranchId = branch?._id ? String(branch._id) : null;
     }
     const filter: Record<string, unknown> = { employeeName, date, branchId: resolvedBranchId };
     const previousRecord = managerAction

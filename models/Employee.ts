@@ -11,7 +11,7 @@ const employeeSchema = new Schema(
     salary: { type: Number, required: true, min: 0 },
     joiningDate: { type: String, trim: true, default: "" },
     totalLeaveAllowance: { type: Number, required: true, min: 0, default: 0 },
-    primaryBranchId: { type: Schema.Types.ObjectId, ref: "AttendanceBranch", default: null },
+    primaryBranchId: { type: Schema.Types.ObjectId, ref: "AttendanceBranch", required: true },
     assignedBranchIds: [{ type: Schema.Types.ObjectId, ref: "AttendanceBranch" }],
     status: { type: String, enum: ["Paid", "Pending", "Partial"], default: "Pending" },
   },

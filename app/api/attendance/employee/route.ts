@@ -41,6 +41,9 @@ export async function GET(request: Request) {
   const preferredBranchId = employee?.primaryBranchId
     ? String(employee.primaryBranchId)
     : assignedBranchIds[0] || null;
+  if (!employee || !preferredBranchId || !Types.ObjectId.isValid(preferredBranchId)) {
+    return NextResponse.json({ error: "This employee is not assigned to a store. Contact an administrator." }, { status: 409 });
+  }
   const branchFilter: Record<string, unknown> = { enabled: true };
   if (preferredBranchId && Types.ObjectId.isValid(preferredBranchId)) branchFilter._id = preferredBranchId;
   const branch = await AttendanceBranch.findOne(branchFilter)

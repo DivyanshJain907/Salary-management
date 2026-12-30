@@ -71,9 +71,9 @@ async function createMissingAbsences(attendanceDate: string, now: Date): Promise
       const branchId = String(branch._id);
       const primaryBranchId = employee.primaryBranchId ? String(employee.primaryBranchId) : "";
       const assignedIds = (employee.assignedBranchIds || []).map(String);
-      const matchesBranch = assignedIds.length
-        ? assignedIds.includes(branchId)
-        : (primaryBranchId ? primaryBranchId === branchId : branches[0] && branchId === String(branches[0]._id));
+      const matchesBranch = primaryBranchId
+        ? primaryBranchId === branchId
+        : assignedIds.includes(branchId);
       if (!matchesBranch) continue;
       try {
         const result = await Attendance.updateOne(

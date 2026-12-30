@@ -200,18 +200,22 @@ export default function Home() {
   const [showEmployeeForm, setShowEmployeeForm] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [employeeForm, setEmployeeForm] = useState({ employeeId: "", name: "", role: "", phone: "", salary: "", joiningDate: "", totalLeaveAllowance: "", whatsappOptIn: false, primaryBranchId: "" });
-  const [branches, setBranches] = useState<Array<{ _id: string; name: string }>>([]);
+  const [branches, setBranches] = useState<Array<{ _id: string; name: string; weeklyOffDay?: string | null }>>([]);
   const [savingEmployee, setSavingEmployee] = useState(false);
   const [showAttendanceForm, setShowAttendanceForm] = useState(false);
   const [editingAttendance, setEditingAttendance] = useState(false);
   const [attendanceForm, setAttendanceForm] = useState<AttendanceFormData>({ employeeName: "", date: new Date().toISOString().slice(0, 10), status: "Present", note: "", branchId: null });
   const [attendanceRecords, setAttendanceRecords] = useState<Array<{ _id: string; employeeName: string; date: string; status: string; note?: string; branchId?: string | null }>>([]);
+  const [attendanceClosures, setAttendanceClosures] = useState<BranchClosureRecord[]>([]);
   const [todayPresence, setTodayPresence] = useState<TodayPresenceSummary | null>(null);
   const [todayPresenceLoading, setTodayPresenceLoading] = useState(false);
   const [todayPresenceError, setTodayPresenceError] = useState("");
   const [todayPresenceRefresh, setTodayPresenceRefresh] = useState(0);
-  const [weeklyOffDay, setWeeklyOffDay] = useState<string | null>(null);
   const [attendanceEmployeeName, setAttendanceEmployeeName] = useState("");
+  const attendanceSelectedEmployee = storedEmployees.find((employee) => employee.name === attendanceEmployeeName);
+  const attendanceSelectedBranchId = attendanceSelectedEmployee?.primaryBranchId || attendanceSelectedEmployee?.assignedBranchIds?.[0] || null;
+  const attendanceSelectedBranch = branches.find((branch) => branch._id === attendanceSelectedBranchId);
+  const weeklyOffDay = attendanceSelectedBranch?.weeklyOffDay || null;
   const [attendanceCalendarMonth, setAttendanceCalendarMonth] = useState(() => getAttendanceMonth(new Date()));
   const [selectedAttendanceDate, setSelectedAttendanceDate] = useState(() => getAttendanceDate(new Date()));
   const [savingAttendance, setSavingAttendance] = useState(false);
@@ -482,6 +486,9 @@ export default function Home() {
   }, [attendanceRecords, attendanceCalendarMonth, attendanceEmployeeName, storedEmployees]);
   const selectedAttendanceRecord = attendanceByDate.get(selectedAttendanceDate);
   const selectedDateIsWeeklyOff = Boolean(weeklyOffDay && getAttendanceWeekday(selectedAttendanceDate) === weeklyOffDay);
+  const selectedDateIsStoreClosure = attendanceClosures.some(
+    (closure) => closure.date === selectedAttendanceDate && closure.branchId === attendanceSelectedBranchId,
+  );
   const logout = async () => {
     const response = await fetch("/api/auth/logout", { method: "POST" });
     if (!response.ok) {
@@ -572,7 +579,11 @@ export default function Home() {
         if (!response.ok) throw new Error("Unable to load stores");
         return response.json();
       })
-      .then((items) => setBranches(Array.isArray(items) ? items.map((item: { _id: string; name: string }) => ({ _id: item._id, name: item.name })) : []))
+      .then((items) => setBranches(Array.isArray(items) ? items.map((item: { _id: string; name: string; weeklyOffDay?: string | null }) => ({
+        _id: item._id,
+        name: item.name,
+        weeklyOffDay: item.weeklyOffDay || null,
+      })) : []))
       .catch(() => setBranches([]));
     fetch("/api/employees")
       .then(async (response) => {
@@ -731,27 +742,30 @@ export default function Home() {
   useEffect(() => {
     if (!authenticated || active !== "Attendance & leave") return;
     let isCurrent = true;
-    Promise.all([fetch("/api/attendance"), fetch("/api/attendance/branches")])
-      .then(async ([attendanceResponse, branchResponse]) => {
-        if (!attendanceResponse.ok || !branchResponse.ok) throw new Error("Unable to load attendance settings");
-        const [records, branch] = await Promise.all([attendanceResponse.json(), branchResponse.json()]);
+    const closuresUrl = `/api/branch-closures?month=${encodeURIComponent(attendanceCalendarMonth)}`;
+    Promise.all([fetch("/api/attendance"), fetch(closuresUrl)])
+      .then(async ([attendanceResponse, closuresResponse]) => {
+        if (!attendanceResponse.ok || !closuresResponse.ok) throw new Error("Unable to load attendance settings");
+        const [records, closures] = await Promise.all([attendanceResponse.json(), closuresResponse.json()]);
         if (isCurrent) {
           setAttendanceRecords(records);
-          setWeeklyOffDay(branch.weeklyOffDay || null);
+          setAttendanceClosures(Array.isArray(closures) ? closures : []);
         }
       })
       .catch(() => {
-        if (isCurrent) showToast("Unable to refresh attendance records and weekly closure");
+        if (isCurrent) showToast("Unable to refresh attendance records and store closures");
       });
     return () => { isCurrent = false; };
-  }, [active, authenticated]);
+  }, [active, attendanceCalendarMonth, authenticated]);
   useEffect(() => {
       if (!authenticated || active !== "Today's presence") return;
       let isCurrent = true;
-      setTodayPresenceLoading(true);
-      setTodayPresenceError("");
       fetch("/api/attendance/today-summary")
         .then(async (response) => {
+          if (isCurrent) {
+            setTodayPresenceLoading(true);
+            setTodayPresenceError("");
+          }
           const result = await response.json();
           if (!response.ok) throw new Error(result.error || "Unable to load today's presence");
           if (isCurrent) setTodayPresence(result as TodayPresenceSummary);
@@ -1254,23 +1268,34 @@ export default function Home() {
                   if (!date) return <div key={`empty-${index}`} className="min-h-12 sm:min-h-16" />;
                   const record = attendanceByDate.get(date);
                   const isWeeklyOff = weeklyOffDay !== null && getAttendanceWeekday(date) === weeklyOffDay;
+                  const isStoreClosure = attendanceClosures.some(
+                    (closure) => closure.date === date && closure.branchId === attendanceSelectedBranchId,
+                  );
+                  const isStoreClosed = isWeeklyOff || isStoreClosure;
                   const tone = record?.status === "Present"
-                    ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                    ? isStoreClosed ? "bg-amber-100 text-amber-900 hover:bg-amber-200" : "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
                     : record?.status === "Half day"
-                      ? "bg-sky-100 text-sky-900 hover:bg-sky-200"
+                      ? isStoreClosed ? "bg-amber-100 text-amber-900 hover:bg-amber-200" : "bg-sky-100 text-sky-900 hover:bg-sky-200"
                     : record?.status === "Absent" || record?.status === "Leave"
-                      ? "bg-rose-100 text-rose-800 hover:bg-rose-200"
-                      : isWeeklyOff
+                      ? isStoreClosed ? "bg-amber-100 text-amber-900 hover:bg-amber-200" : "bg-rose-100 text-rose-800 hover:bg-rose-200"
+                      : isStoreClosed
                         ? "bg-amber-100 text-amber-900 hover:bg-amber-200"
                       : "bg-slate-50 text-slate-700 hover:bg-blue-50";
-                  return <button key={date} aria-label={`${date}${isWeeklyOff ? ", Weekly Off" : ""}${record ? `, ${record.status}` : ""}`} onClick={() => setSelectedAttendanceDate(date)} className={`min-h-12 rounded-lg border p-1 text-sm transition sm:min-h-16 sm:p-2 ${tone} ${selectedAttendanceDate === date ? "ring-2 ring-blue-500 ring-offset-1" : "border-transparent"}`}><span className="block">{Number(date.slice(-2))}</span>{record ? <span className="mt-1 block truncate text-[9px] font-semibold sm:text-[10px]">{record.status}</span> : isWeeklyOff && <span className="mt-1 block truncate text-[9px] font-semibold sm:text-[10px]">Weekly Off</span>}</button>;
+                  const closureLabel = isWeeklyOff && isStoreClosure
+                    ? "Weekly Off · Store Closed"
+                    : isWeeklyOff
+                      ? "Weekly Off"
+                      : isStoreClosure
+                        ? "Store Closed"
+                        : "";
+                  return <button key={date} aria-label={`${date}${closureLabel ? `, ${closureLabel}` : ""}${record ? `, ${record.status}` : ""}`} onClick={() => setSelectedAttendanceDate(date)} className={`min-h-12 rounded-lg border p-1 text-sm transition sm:min-h-16 sm:p-2 ${tone} ${selectedAttendanceDate === date ? "ring-2 ring-blue-500 ring-offset-1" : "border-transparent"}`}><span className="block">{Number(date.slice(-2))}</span>{closureLabel && <span className="mt-1 block truncate text-[9px] font-semibold sm:text-[10px]">{closureLabel}</span>}{record && <span className="block truncate text-[9px] font-semibold sm:text-[10px]">{record.status}</span>}</button>;
                 })}
               </div>
             </div>
             <aside className="rounded-xl border bg-slate-50 p-4 sm:p-5">
               <h3 className="font-semibold">{selectedAttendanceDate ? new Date(`${selectedAttendanceDate}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) : "Select a date"}</h3>
               {attendanceEmployeeName ? <p className="mt-1 text-sm text-slate-500">{attendanceEmployeeName}</p> : <p className="mt-1 text-sm text-slate-500">Choose an employee to see their calendar.</p>}
-              {selectedDateIsWeeklyOff && <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4"><p className="text-sm font-semibold text-amber-900">Weekly Off</p><p className="mt-1 text-sm text-amber-800">The store is closed; automatic absence marking is skipped.</p></div>}
+              {(selectedDateIsWeeklyOff || selectedDateIsStoreClosure) && <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4"><p className="text-sm font-semibold text-amber-900">{selectedDateIsWeeklyOff && selectedDateIsStoreClosure ? "Weekly Off · Store Closed" : selectedDateIsWeeklyOff ? "Weekly Off" : "Store Closed"}</p><p className="mt-1 text-sm text-amber-800">{attendanceSelectedBranch?.name || "This store"} is closed; automatic absence marking is skipped.</p></div>}
               {selectedAttendanceRecord
                 ? <div className="mt-4 rounded-lg border bg-white p-4">
                   <p className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${selectedAttendanceRecord.status === "Present" ? "bg-emerald-100 text-emerald-800" : selectedAttendanceRecord.status === "Half day" ? "bg-sky-100 text-sky-900" : "bg-rose-100 text-rose-800"}`}>{selectedAttendanceRecord.status}</p>
@@ -1279,8 +1304,8 @@ export default function Home() {
                   <button type="button" onClick={() => openAttendanceForm(selectedAttendanceRecord)} className="mt-4 rounded-lg border px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-50">Edit attendance</button>
                 </div>
                 : <div className="mt-4 rounded-lg border border-dashed bg-white p-4 text-sm text-slate-500">
-                  <p>{selectedDateIsWeeklyOff ? "No attendance record for this weekly off." : "No attendance record for this date."}</p>
-                  <button type="button" disabled={!attendanceEmployeeName} onClick={() => openAttendanceForm()} className="mt-3 rounded-lg border bg-white px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50">{selectedDateIsWeeklyOff ? "Record exception" : "Record for this date"}</button>
+                  <p>{selectedDateIsWeeklyOff || selectedDateIsStoreClosure ? "No attendance record for this store closure." : "No attendance record for this date."}</p>
+                  <button type="button" disabled={!attendanceEmployeeName} onClick={() => openAttendanceForm()} className="mt-3 rounded-lg border bg-white px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50">{selectedDateIsWeeklyOff || selectedDateIsStoreClosure ? "Record exception" : "Record for this date"}</button>
                 </div>}
             </aside>
           </div>
