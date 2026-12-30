@@ -22,6 +22,15 @@ type SalarySummary = {
   remainingSalary: number;
   advanceBalance: number;
 };
+type EmployeePurchaseHistoryRecord = {
+  _id: string;
+  description: string;
+  amount: number;
+  purchaseDate: string;
+  deductionMonth: string;
+  remainingAmount: number;
+  status: "Outstanding" | "Deducted" | "Cancelled";
+};
 type ShiftSchedule = { name: string; shiftStart: string; shiftEnd: string; timezone: string; weeklyOffDay: string | null };
 type WebAuthnDeviceInfo = {
   status: "active" | "pending_approval" | "rejected" | "revoked" | "replaced";
@@ -86,6 +95,7 @@ export default function EmployeeAttendancePage() {
   const [attendanceHistory, setAttendanceHistory] = useState<AttendanceHistoryRecord[]>([]);
   const [attendanceHistoryAvailable, setAttendanceHistoryAvailable] = useState(true);
   const [salarySummary, setSalarySummary] = useState<SalarySummary | null>(null);
+  const [employeePurchases, setEmployeePurchases] = useState<EmployeePurchaseHistoryRecord[]>([]);
   const [showSalaryDetails, setShowSalaryDetails] = useState(false);
   const [selectedAttendanceMonth, setSelectedAttendanceMonth] = useState(() => getIndiaAttendanceTime().date.slice(0, 7));
   const [canCheckIn, setCanCheckIn] = useState(false);
@@ -122,6 +132,7 @@ export default function EmployeeAttendancePage() {
           setAttendanceHistory(Array.isArray(result.attendanceHistory) ? result.attendanceHistory : []);
           setAttendanceHistoryAvailable(result.attendanceHistoryAvailable !== false);
           setSalarySummary(result.salarySummary || null);
+          setEmployeePurchases(Array.isArray(result.employeePurchases) ? result.employeePurchases : []);
           setCanCheckIn(result.canCheckIn !== false);
           setCanCheckOut(result.canCheckOut === true);
           setShiftSchedule(result.branch ? {
@@ -163,6 +174,7 @@ export default function EmployeeAttendancePage() {
         setAttendanceHistory(Array.isArray(result.attendanceHistory) ? result.attendanceHistory : []);
         setAttendanceHistoryAvailable(result.attendanceHistoryAvailable !== false);
         setSalarySummary(result.salarySummary || null);
+        setEmployeePurchases(Array.isArray(result.employeePurchases) ? result.employeePurchases : []);
         setCanCheckIn(result.canCheckIn !== false);
         setCanCheckOut(result.canCheckOut === true);
         setShiftSchedule(result.branch ? {
@@ -200,6 +212,7 @@ export default function EmployeeAttendancePage() {
         if (current) {
           setAttendanceHistory(Array.isArray(result.attendanceHistory) ? result.attendanceHistory : []);
           setSalarySummary(result.salarySummary || null);
+          setEmployeePurchases(Array.isArray(result.employeePurchases) ? result.employeePurchases : []);
         }
       })
       .catch((error) => {
@@ -230,6 +243,7 @@ export default function EmployeeAttendancePage() {
         setAttendanceHistory(Array.isArray(profile.attendanceHistory) ? profile.attendanceHistory : []);
         setAttendanceHistoryAvailable(profile.attendanceHistoryAvailable !== false);
         setSalarySummary(profile.salarySummary || null);
+        setEmployeePurchases(Array.isArray(profile.employeePurchases) ? profile.employeePurchases : []);
         setCanCheckIn(profile.canCheckIn !== false);
         setCanCheckOut(profile.canCheckOut === true);
         setShiftSchedule(profile.branch ? {
@@ -246,6 +260,7 @@ export default function EmployeeAttendancePage() {
         setHasPendingWebAuthnDevice(profile.hasPendingWebAuthnDevice === true);
       } catch {
         setSalarySummary(null);
+        setEmployeePurchases([]);
         setEmployeeMessage("Signed in, but attendance history could not be loaded.");
       }
     } catch (error) {
@@ -525,6 +540,7 @@ export default function EmployeeAttendancePage() {
     setCanCheckOut(false);
     setShiftSchedule(null);
     setSalarySummary(null);
+    setEmployeePurchases([]);
     setShowSalaryDetails(false);
     setShiftStarted(false);
     setEmployeeMessage("Signed out. Sign in again when you are ready.");
@@ -593,6 +609,28 @@ export default function EmployeeAttendancePage() {
             : !attendanceHistoryAvailable
               ? <p className="mt-2 text-sm text-amber-700">Salary summary is unavailable because this employee name is shared by multiple accounts. Ask an administrator to review the employee records.</p>
               : <p className="mt-2 text-sm text-slate-500">Loading salary summary...</p>}
+        </section>}
+
+        {authenticated && employeePurchases.length > 0 && <section className="mb-4 rounded-xl border bg-white p-5 shadow-sm">
+          <h2 className="font-semibold">My purchases</h2>
+          <p className="mt-1 text-sm text-slate-500">Purchases recorded by the administrator and their salary deduction status.</p>
+          <div className="mt-3 space-y-3">
+            {employeePurchases.map((purchase) => (
+              <article key={purchase._id} className="rounded-lg border bg-slate-50 p-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">{purchase.description}</h3>
+                    <p className="mt-1 text-xs text-slate-500">Purchase date: {purchase.purchaseDate} · Salary month: {purchase.deductionMonth}</p>
+                  </div>
+                  <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${purchase.status === "Outstanding" ? "bg-amber-100 text-amber-800" : purchase.status === "Deducted" ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-700"}`}>{purchase.status}</span>
+                </div>
+                <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
+                  <div><p className="text-xs text-slate-500">Purchase amount</p><p className="mt-1 font-semibold">{formatCurrency(purchase.amount)}</p></div>
+                  <div><p className="text-xs text-slate-500">Outstanding</p><p className="mt-1 font-semibold">{formatCurrency(purchase.remainingAmount)}</p></div>
+                </div>
+              </article>
+            ))}
+          </div>
         </section>}
 
         <section className={`rounded-xl border bg-white p-5 shadow-sm ${authenticated ? "" : "pointer-events-none opacity-50"}`}>

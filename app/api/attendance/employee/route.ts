@@ -102,9 +102,43 @@ export async function GET(request: Request) {
       date: attendanceHistoryDateFilter,
     }).sort({ date: -1 }).limit(31).lean()
     : [];
+  const [purchaseRecords, completedRuns] = await Promise.all([
+    EmployeePurchase.find({ employeeId: employee._id })
+      .sort({ purchaseDate: -1, createdAt: -1 })
+      .lean<Array<{
+        _id: unknown;
+        description: string;
+        amount: number;
+        purchaseDate: string;
+        deductionMonth: string;
+        status: "Outstanding" | "Cancelled";
+      }>>(),
+    PayrollRun.find({ status: "Completed" })
+      .sort({ month: -1 })
+      .select("month employeeCarryForwards employeePurchaseDeductions")
+      .lean<Array<{
+        month: string;
+        employeeCarryForwards?: Array<{ employeeId: unknown; balance: number }>;
+        employeePurchaseDeductions?: Array<{ employeePurchaseId: unknown; employeeId: unknown; amount: number }>;
+      }>>(),
+  ]);
+  const employeePurchases = purchaseRecords.map((purchase) => {
+    const remainingAmount = purchase.status === "Outstanding"
+      ? getEmployeePurchaseRemainingAmount(purchase, completedRuns, "9999-12")
+      : 0;
+    return {
+      _id: String(purchase._id),
+      description: purchase.description,
+      amount: purchase.amount,
+      purchaseDate: purchase.purchaseDate,
+      deductionMonth: purchase.deductionMonth,
+      remainingAmount,
+      status: purchase.status === "Cancelled" ? "Cancelled" : remainingAmount === 0 ? "Deducted" : "Outstanding",
+    };
+  });
   let salarySummary = null;
   if (attendanceHistoryAvailable && employee) {
-    const [monthAttendance, advances, payments, closures, purchases, completedRuns] = await Promise.all([
+    const [monthAttendance, advances, payments, closures] = await Promise.all([
       Attendance.find({ employeeName: employee.name, ...getDatePrefixFilter(attendanceHistoryMonth) })
         .sort({ date: -1, updatedAt: -1, createdAt: -1 })
         .lean<Array<{ date: string; status: string; branchId?: unknown; updatedAt?: Date | string; createdAt?: Date | string }>>(),
@@ -117,20 +151,8 @@ export async function GET(request: Request) {
       BranchClosure.find({ date: new RegExp(`^${attendanceHistoryMonth}-`) })
         .select("date branchId")
         .lean<Array<{ date: string; branchId: unknown }>>(),
-      EmployeePurchase.find({
-        employeeId: employee._id,
-        deductionMonth: { $lte: attendanceHistoryMonth },
-        status: "Outstanding",
-      }).sort({ purchaseDate: 1, createdAt: 1 }).lean<Array<{ _id: unknown; amount: number }>>(),
-      PayrollRun.find({ month: { $lte: attendanceHistoryMonth }, status: "Completed" })
-        .sort({ month: -1 })
-        .select("month employeeCarryForwards employeePurchaseDeductions")
-        .lean<Array<{
-          month: string;
-          employeeCarryForwards?: Array<{ employeeId: unknown; balance: number }>;
-          employeePurchaseDeductions?: Array<{ employeePurchaseId: unknown; employeeId: unknown; amount: number }>;
-        }>>(),
     ]);
+    const monthCompletedRuns = completedRuns.filter((run) => run.month <= attendanceHistoryMonth);
     const latestMonthAttendance = latestAttendancePerDate(
       monthAttendance.filter((record) => !employee.joiningDate || record.date >= employee.joiningDate),
     );
@@ -153,18 +175,21 @@ export async function GET(request: Request) {
     const netSalary = Math.max(salaryForMonth - leaveDeduction, 0);
     const totalAdvances = advances.reduce((total, advance) => total + advance.amount, 0);
     const totalPayments = payments.reduce((total, payment) => total + payment.amount, 0);
-    const previousRun = completedRuns.find((run) => run.month < attendanceHistoryMonth);
+    const previousRun = monthCompletedRuns.find((run) => run.month < attendanceHistoryMonth);
     const carryForwardIn = previousRun?.employeeCarryForwards?.find(
       (carry) => String(carry.employeeId) === String(employee._id),
     )?.balance || 0;
     const carry = calculateAdvanceCarryForward(netSalary, carryForwardIn, totalAdvances, totalPayments);
-    const purchaseDeductedThisMonth = completedRuns
+    const purchaseDeductedThisMonth = monthCompletedRuns
       .filter((run) => run.month === attendanceHistoryMonth)
       .flatMap((run) => run.employeePurchaseDeductions || [])
       .filter((deduction) => String(deduction.employeeId) === String(employee._id))
       .reduce((total, deduction) => total + deduction.amount, 0);
-    const remainingPurchaseBalance = purchases.reduce(
-      (total, purchase) => total + getEmployeePurchaseRemainingAmount(purchase, completedRuns, attendanceHistoryMonth),
+    const eligiblePurchases = purchaseRecords.filter(
+      (purchase) => purchase.status === "Outstanding" && purchase.deductionMonth <= attendanceHistoryMonth,
+    );
+    const remainingPurchaseBalance = eligiblePurchases.reduce(
+      (total, purchase) => total + getEmployeePurchaseRemainingAmount(purchase, monthCompletedRuns, attendanceHistoryMonth),
       0,
     );
     const pendingPurchaseDeduction = Math.min(
@@ -190,6 +215,7 @@ export async function GET(request: Request) {
     employeeId,
     employee,
     branch,
+    employeePurchases,
     events,
     webAuthnDevice: devices.find((device) => device.status === "active")
       || devices.find((device) => device.status === "pending_approval")
