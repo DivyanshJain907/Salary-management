@@ -16,6 +16,8 @@ type SalarySummary = {
   netSalary: number;
   totalAdvances: number;
   totalPayments: number;
+  purchaseDeduction: number;
+  purchaseBalance: number;
   carryForwardDeduction: number;
   remainingSalary: number;
   advanceBalance: number;
@@ -48,9 +50,13 @@ function getSalarySummaryItems(summary: SalarySummary): Array<[string, number]> 
     ["After leave deduction", summary.netSalary],
     ["Advances this month", summary.totalAdvances],
     ["Payments received", summary.totalPayments],
+    ["Employee purchases", summary.purchaseDeduction],
     ["Salary left", summary.remainingSalary],
     ["Prior balance adjustment", summary.carryForwardDeduction],
   ];
+  if (summary.purchaseBalance > 0) {
+    items.push(["Purchase balance carried forward", summary.purchaseBalance]);
+  }
   if (summary.advanceBalance > 0) {
     items.push(["Outstanding advance balance", summary.advanceBalance]);
   }

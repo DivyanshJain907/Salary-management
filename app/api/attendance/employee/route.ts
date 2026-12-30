@@ -10,6 +10,7 @@ import { Advance } from "@/models/Advance";
 import { Payment } from "@/models/Payment";
 import { PayrollRun } from "@/models/PayrollRun";
 import { BranchClosure } from "@/models/BranchClosure";
+import { EmployeePurchase } from "@/models/EmployeePurchase";
 import { AttendanceVerification } from "@/models/AttendanceVerification";
 import { FaceEnrollment } from "@/models/FaceEnrollment";
 import { WebAuthnDevice } from "@/models/WebAuthnDevice";
@@ -28,6 +29,7 @@ import {
   countDeductibleLeaveDays,
   latestAttendancePerDate,
 } from "@/lib/salary";
+import { getEmployeePurchaseRemainingAmount } from "@/lib/employee-purchases";
 
 export const runtime = "nodejs";
 
@@ -102,7 +104,7 @@ export async function GET(request: Request) {
     : [];
   let salarySummary = null;
   if (attendanceHistoryAvailable && employee) {
-    const [monthAttendance, advances, payments, closures, previousRun] = await Promise.all([
+    const [monthAttendance, advances, payments, closures, purchases, completedRuns] = await Promise.all([
       Attendance.find({ employeeName: employee.name, ...getDatePrefixFilter(attendanceHistoryMonth) })
         .sort({ date: -1, updatedAt: -1, createdAt: -1 })
         .lean<Array<{ date: string; status: string; branchId?: unknown; updatedAt?: Date | string; createdAt?: Date | string }>>(),
@@ -115,10 +117,19 @@ export async function GET(request: Request) {
       BranchClosure.find({ date: new RegExp(`^${attendanceHistoryMonth}-`) })
         .select("date branchId")
         .lean<Array<{ date: string; branchId: unknown }>>(),
-      PayrollRun.findOne({ month: { $lt: attendanceHistoryMonth }, status: "Completed" })
+      EmployeePurchase.find({
+        employeeId: employee._id,
+        deductionMonth: { $lte: attendanceHistoryMonth },
+        status: "Outstanding",
+      }).sort({ purchaseDate: 1, createdAt: 1 }).lean<Array<{ _id: unknown; amount: number }>>(),
+      PayrollRun.find({ month: { $lte: attendanceHistoryMonth }, status: "Completed" })
         .sort({ month: -1 })
-        .select("employeeCarryForwards")
-        .lean<{ employeeCarryForwards?: Array<{ employeeId: unknown; balance: number }> } | null>(),
+        .select("month employeeCarryForwards employeePurchaseDeductions")
+        .lean<Array<{
+          month: string;
+          employeeCarryForwards?: Array<{ employeeId: unknown; balance: number }>;
+          employeePurchaseDeductions?: Array<{ employeePurchaseId: unknown; employeeId: unknown; amount: number }>;
+        }>>(),
     ]);
     const latestMonthAttendance = latestAttendancePerDate(
       monthAttendance.filter((record) => !employee.joiningDate || record.date >= employee.joiningDate),
@@ -142,10 +153,24 @@ export async function GET(request: Request) {
     const netSalary = Math.max(salaryForMonth - leaveDeduction, 0);
     const totalAdvances = advances.reduce((total, advance) => total + advance.amount, 0);
     const totalPayments = payments.reduce((total, payment) => total + payment.amount, 0);
+    const previousRun = completedRuns.find((run) => run.month < attendanceHistoryMonth);
     const carryForwardIn = previousRun?.employeeCarryForwards?.find(
       (carry) => String(carry.employeeId) === String(employee._id),
     )?.balance || 0;
     const carry = calculateAdvanceCarryForward(netSalary, carryForwardIn, totalAdvances, totalPayments);
+    const purchaseDeductedThisMonth = completedRuns
+      .filter((run) => run.month === attendanceHistoryMonth)
+      .flatMap((run) => run.employeePurchaseDeductions || [])
+      .filter((deduction) => String(deduction.employeeId) === String(employee._id))
+      .reduce((total, deduction) => total + deduction.amount, 0);
+    const remainingPurchaseBalance = purchases.reduce(
+      (total, purchase) => total + getEmployeePurchaseRemainingAmount(purchase, completedRuns, attendanceHistoryMonth),
+      0,
+    );
+    const pendingPurchaseDeduction = Math.min(
+      Math.max(carry.remainingSalary - purchaseDeductedThisMonth, 0),
+      remainingPurchaseBalance,
+    );
     salarySummary = {
       month: attendanceHistoryMonth,
       salary: salaryForMonth,
@@ -153,8 +178,10 @@ export async function GET(request: Request) {
       netSalary,
       totalAdvances,
       totalPayments,
+      purchaseDeduction: purchaseDeductedThisMonth + pendingPurchaseDeduction,
+      purchaseBalance: remainingPurchaseBalance,
       carryForwardDeduction: carry.carryForwardDeduction,
-      remainingSalary: carry.remainingSalary,
+      remainingSalary: Math.max(carry.remainingSalary - purchaseDeductedThisMonth - pendingPurchaseDeduction, 0),
       advanceBalance: carry.advanceBalance,
     };
   }

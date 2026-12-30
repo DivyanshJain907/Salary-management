@@ -8,6 +8,8 @@ import { PayrollRun } from "@/models/PayrollRun";
 import { requireAdminSession } from "@/lib/attendance";
 import { calculateAdvanceCarryForward, calculateLeaveDeduction, countDeductibleLeaveDays } from "@/lib/salary";
 import { BranchClosure } from "@/models/BranchClosure";
+import { EmployeePurchase } from "@/models/EmployeePurchase";
+import { getEmployeePurchaseRemainingAmount } from "@/lib/employee-purchases";
 
 export const runtime = "nodejs";
 
@@ -16,6 +18,7 @@ const validMethods = ["Bank transfer", "UPI", "Cash"] as const;
 
 type CarryForwardRun = {
   employeeCarryForwards?: Array<{ employeeId: unknown; balance: number }>;
+  employeePurchaseDeductions?: Array<{ employeePurchaseId: unknown; amount: number }>;
 };
 
 export async function POST(request: Request) {
@@ -49,7 +52,12 @@ export async function POST(request: Request) {
       advanceFilter.branchId = branchId;
       paymentFilter.branchId = branchId;
     }
-    const [employees, attendance, advances, payments, closures, previousRun] = await Promise.all([
+    const purchaseFilter: Record<string, unknown> = {
+      deductionMonth: { $lte: month },
+      status: "Outstanding",
+    };
+    if (branchId) purchaseFilter.branchId = branchId;
+    const [employees, attendance, advances, payments, closures, purchases, completedRuns] = await Promise.all([
       Employee.find(employeeFilter).lean(),
       Attendance.find(attendanceFilter).sort({ date: -1, updatedAt: -1, createdAt: -1 }).lean<Array<{
         employeeName: string;
@@ -65,10 +73,18 @@ export async function POST(request: Request) {
         date: string;
         branchId: unknown;
       }>>(),
-      PayrollRun.findOne({ month: { $lt: month }, status: "Completed" })
+      EmployeePurchase.find(purchaseFilter).sort({ purchaseDate: 1, createdAt: 1 }).lean<Array<{
+        _id: unknown;
+        employeeId: unknown;
+        employeeName: string;
+        amount: number;
+        purchaseDate: string;
+        description: string;
+      }>>(),
+      PayrollRun.find({ month: { $lt: month }, status: "Completed" })
         .sort({ month: -1 })
-        .select("employeeCarryForwards")
-        .lean<CarryForwardRun>(),
+        .select("month employeeCarryForwards employeePurchaseDeductions")
+        .lean<Array<CarryForwardRun & { month: string }>>(),
     ]);
 
     if (employees.length === 0) {
@@ -98,24 +114,55 @@ export async function POST(request: Request) {
       const employeeAdvances = advances
         .filter((advance) => advance.employeeName === employee.name)
         .reduce((total, advance) => total + advance.amount, 0);
+      const previousRun = completedRuns[0];
       const carryForwardIn = previousRun?.employeeCarryForwards?.find(
         (carry: { employeeId: unknown }) => String(carry.employeeId) === String(employee._id),
       )?.balance || 0;
       const carry = calculateAdvanceCarryForward(netSalary, carryForwardIn, employeeAdvances, alreadyPaid);
+      const employeePurchases = purchases
+        .filter((purchase) => String(purchase.employeeId) === String(employee._id))
+        .map((purchase) => ({
+          purchase,
+          remainingAmount: getEmployeePurchaseRemainingAmount(purchase, completedRuns, month),
+        }))
+        .filter((item) => item.remainingAmount > 0);
+      const totalPurchaseBalance = employeePurchases.reduce((total, item) => total + item.remainingAmount, 0);
+      const purchaseDeduction = Math.min(carry.remainingSalary, totalPurchaseBalance);
+      let purchaseAmountToApply = purchaseDeduction;
+      const employeePurchaseDeductions: Array<{
+        employeePurchaseId: unknown;
+        employeeId: unknown;
+        employeeName: string;
+        amount: number;
+      }> = [];
+      for (const item of employeePurchases) {
+        const deductionAmount = Math.min(item.remainingAmount, purchaseAmountToApply);
+        if (deductionAmount <= 0) break;
+        employeePurchaseDeductions.push({
+          employeePurchaseId: item.purchase._id,
+          employeeId: employee._id,
+          employeeName: employee.name,
+          amount: deductionAmount,
+        });
+        purchaseAmountToApply -= deductionAmount;
+      }
 
       return {
         employee,
         salaryForMonth,
         leaveDeduction,
         employeeAdvances,
+        employeePurchaseDeductions,
+        purchaseDeduction,
         carryForwardOut: carry.advanceBalance,
-        payable: carry.remainingSalary,
+        payable: Math.max(carry.remainingSalary - purchaseDeduction, 0),
       };
     });
 
     const grossSalary = calculations.reduce((total, calculation) => total + calculation.salaryForMonth, 0);
     const leaveDeduction = calculations.reduce((total, calculation) => total + calculation.leaveDeduction, 0);
     const advancesPaid = calculations.reduce((total, calculation) => total + calculation.employeeAdvances, 0);
+    const totalPurchaseDeductions = calculations.reduce((total, calculation) => total + calculation.purchaseDeduction, 0);
     const totalPayable = calculations.reduce((total, calculation) => total + calculation.payable, 0);
 
     const run = await PayrollRun.create({
@@ -125,6 +172,8 @@ export async function POST(request: Request) {
       grossSalary,
       leaveDeduction,
       advancesPaid,
+      totalPurchaseDeductions,
+      employeePurchaseDeductions: calculations.flatMap((calculation) => calculation.employeePurchaseDeductions),
       totalPayable,
       employeeCarryForwards: calculations.map((calculation) => ({
         employeeId: calculation.employee._id,

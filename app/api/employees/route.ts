@@ -11,6 +11,7 @@ import { Employee } from "@/models/Employee";
 import { FaceEnrollment } from "@/models/FaceEnrollment";
 import { Payment } from "@/models/Payment";
 import { AttendanceBranch } from "@/models/AttendanceBranch";
+import { EmployeePurchase } from "@/models/EmployeePurchase";
 
 export const runtime = "nodejs";
 
@@ -92,10 +93,11 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ error: "Another employee has the same name; resolve the duplicate before deleting so their records are not removed." }, { status: 409 });
     }
 
-    const [attendance, advances, payments, enrollments, attendanceEvents, verifications, auditLogs] = await Promise.all([
+    const [attendance, advances, payments, employeePurchases, enrollments, attendanceEvents, verifications, auditLogs] = await Promise.all([
       Attendance.deleteMany({ employeeName: employee.name }),
       Advance.deleteMany({ employeeName: employee.name }),
       Payment.deleteMany({ employeeName: employee.name }),
+      EmployeePurchase.deleteMany({ employeeId: id }),
       FaceEnrollment.deleteMany({ employeeId: id }),
       AttendanceEvent.deleteMany({ employeeId: id }),
       AttendanceVerification.deleteMany({ employeeId: id }),
@@ -110,6 +112,7 @@ export async function DELETE(request: Request) {
         attendance: attendance.deletedCount,
         advances: advances.deletedCount,
         payments: payments.deletedCount,
+        employeePurchases: employeePurchases.deletedCount,
         enrollments: enrollments.deletedCount,
         attendanceEvents: attendanceEvents.deletedCount,
         verifications: verifications.deletedCount,

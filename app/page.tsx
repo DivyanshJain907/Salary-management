@@ -26,6 +26,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import InstallAppButton from "@/components/InstallAppButton";
 import BranchClosureControl from "@/components/BranchClosureControl";
+import EmployeePurchases from "@/components/EmployeePurchases";
 import { calculateLeaveDeduction, countDeductibleLeaveDays, countPresentDays, type BranchClosureRecord } from "@/lib/salary";
 import {
   Bar,
@@ -68,7 +69,7 @@ type AttendanceFormData = {
   branchId: string | null;
 };
 type SalaryBalance = { employeeName: string; remainingSalary: number };
-type DashboardCarryForward = { employeeName: string; carryForwardDeduction: number };
+type DashboardCarryForward = { employeeName: string; carryForwardDeduction: number; purchaseDeduction?: number };
 type TodayPresenceSummary = {
   date: string;
   totalPresent: number;
@@ -90,6 +91,8 @@ type ReportPeriodData = {
     netSalary: number;
     totalAdvances: number;
     totalPayments: number;
+    purchaseDeduction: number;
+    totalPurchaseBalance: number;
     remainingSalary: number;
   }>;
 };
@@ -137,6 +140,7 @@ const navGroups = [
     label: "PAYROLL",
     items: [
       { label: "Advances", icon: WalletCards },
+      { label: "Employee purchases", icon: ReceiptIndianRupee },
       { label: "Payments", icon: CreditCard },
       { label: "Employee ledger", icon: FileText },
     ],
@@ -235,7 +239,7 @@ export default function Home() {
   const [loadedPaymentBalanceVersion, setLoadedPaymentBalanceVersion] = useState(-1);
   const [paymentBalanceErrorKey, setPaymentBalanceErrorKey] = useState("");
   const [savingPayment, setSavingPayment] = useState(false);
-  const [ledgerRecords, setLedgerRecords] = useState<Array<{ employeeName: string; salary: number; leaveAllowance: number; attendanceMonth: string; presentDays: number; totalAttendanceDays: number; leaveDays: number; unpaidLeaveDays: number; leaveDeduction: number; netSalary: number; totalAdvances: number; totalPayments: number; carryForwardDeduction: number; advanceBalance: number; remainingSalary: number; transactions: Array<{ type: string; amount: number; date: string; description: string; status: string }> }>>([]);
+  const [ledgerRecords, setLedgerRecords] = useState<Array<{ employeeName: string; salary: number; leaveAllowance: number; attendanceMonth: string; presentDays: number; totalAttendanceDays: number; leaveDays: number; unpaidLeaveDays: number; leaveDeduction: number; netSalary: number; totalAdvances: number; totalPayments: number; totalPurchaseBalance: number; purchaseDeduction: number; carryForwardDeduction: number; advanceBalance: number; remainingSalary: number; transactions: Array<{ type: string; amount: number; date: string; description: string; status: string }> }>>([]);
   const [payrollClosures, setPayrollClosures] = useState<BranchClosureRecord[]>([]);
   const [selectedLedgerEmployee, setSelectedLedgerEmployee] = useState("");
   const [selectedLedgerMonth, setSelectedLedgerMonth] = useState(() => getAttendanceMonth(new Date()));
@@ -322,6 +326,7 @@ export default function Home() {
       netPayroll: period.ledger.reduce((total, record) => total + record.netSalary, 0),
       salaryPaid: period.payments.reduce((total, record) => total + record.amount, 0),
       salaryDue: period.ledger.reduce((total, record) => total + record.remainingSalary, 0),
+      purchaseDeductions: period.ledger.reduce((total, record) => total + record.purchaseDeduction, 0),
       advances: period.advances.reduce((total, record) => total + record.amount, 0),
       expenses: period.expenses.reduce((total, record) => total + record.amount, 0),
       presentDays: countPresentDays(period.attendance),
@@ -347,7 +352,7 @@ export default function Home() {
     const results: ReportSearchResult[] = [];
     for (const { month, period } of periods) {
       for (const record of period.ledger) {
-        const description = `Base salary ${record.salary}; leave deduction ${record.leaveDeduction}; net salary ${record.netSalary}; paid ${record.totalPayments}; advances ${record.totalAdvances}; remaining ${record.remainingSalary}`;
+        const description = `Base salary ${record.salary}; leave deduction ${record.leaveDeduction}; net salary ${record.netSalary}; paid ${record.totalPayments}; advances ${record.totalAdvances}; employee purchases ${record.purchaseDeduction}; purchase balance ${record.totalPurchaseBalance}; remaining ${record.remainingSalary}`;
         results.push({
           category: "Payroll",
           month,
@@ -356,7 +361,7 @@ export default function Home() {
           amount: record.netSalary,
           date: month,
           status: "Payroll",
-          searchText: getReportSearchText([month, record.employeeName, description, record.salary, record.leaveDeduction, record.netSalary, record.totalPayments, record.totalAdvances, record.remainingSalary]),
+          searchText: getReportSearchText([month, record.employeeName, description, record.salary, record.leaveDeduction, record.netSalary, record.totalPayments, record.totalAdvances, record.purchaseDeduction, record.totalPurchaseBalance, record.remainingSalary]),
         });
       }
       for (const record of period.payments) {
@@ -416,7 +421,9 @@ export default function Home() {
   const dashboardEmployees = useMemo(() => storedEmployees.map((employee) => {
     const paid = dashboardPayments.filter((payment) => payment.employeeName === employee.name).reduce((total, payment) => total + payment.amount, 0);
     const advances = dashboardAdvances.filter((advance) => advance.employeeName === employee.name).reduce((total, advance) => total + advance.amount, 0);
-    const carryForward = dashboardCarryForwards.find((record) => record.employeeName === employee.name)?.carryForwardDeduction || 0;
+    const financialAdjustments = dashboardCarryForwards.find((record) => record.employeeName === employee.name);
+    const carryForward = financialAdjustments?.carryForwardDeduction || 0;
+    const purchaseDeduction = financialAdjustments?.purchaseDeduction || 0;
     const employeeAttendance = dashboardAttendance.filter((record) => record.employeeName === employee.name && record.date.startsWith(selectedDashboardMonth));
     const leaveDays = countDeductibleLeaveDays(
       employeeAttendance,
@@ -432,11 +439,11 @@ export default function Home() {
       employee.joiningDate,
     );
     const adjustedSalary = Math.max(salaryForMonth - leaveDeduction, 0);
-    const remainingSalary = Math.max(adjustedSalary - carryForward - paid - advances, 0);
+    const remainingSalary = Math.max(adjustedSalary - carryForward - paid - advances - purchaseDeduction, 0);
     return {
       ...employee,
       amount: employee.amount || `₹${(employee.salary || 0).toLocaleString("en-IN")}`,
-      status: remainingSalary === 0 && adjustedSalary > 0 ? "Paid" : paid + advances + carryForward > 0 ? "Partial" : employee.status,
+      status: remainingSalary === 0 && adjustedSalary > 0 ? "Paid" : paid + advances + carryForward + purchaseDeduction > 0 ? "Partial" : employee.status,
       salaryForMonth,
       adjustedSalary,
       remainingSalary,
@@ -1062,6 +1069,7 @@ export default function Home() {
       ["Summary", selectedReportMonth, "", "Net payroll", reportTotals.current.netPayroll, "", ""],
       ["Summary", selectedReportMonth, "", "Salary payments", reportTotals.current.salaryPaid, "", ""],
       ["Summary", selectedReportMonth, "", "Salary still due", reportTotals.current.salaryDue, "", ""],
+      ["Summary", selectedReportMonth, "", "Employee purchase deductions", reportTotals.current.purchaseDeductions, "", ""],
       ["Summary", selectedReportMonth, "", "Advances", reportTotals.current.advances, "", ""],
       ["Summary", selectedReportMonth, "", "Staff expenses", reportTotals.current.expenses, "", ""],
       ["Summary", selectedReportMonth, "", "Present attendance days", reportTotals.current.presentDays, "", ""],
@@ -1069,6 +1077,7 @@ export default function Home() {
       ["Previous month summary", previousReportMonth, "", "Net payroll", reportTotals.previous.netPayroll, "", ""],
       ["Previous month summary", previousReportMonth, "", "Salary payments", reportTotals.previous.salaryPaid, "", ""],
       ["Previous month summary", previousReportMonth, "", "Salary still due", reportTotals.previous.salaryDue, "", ""],
+      ["Previous month summary", previousReportMonth, "", "Employee purchase deductions", reportTotals.previous.purchaseDeductions, "", ""],
       ["Previous month summary", previousReportMonth, "", "Advances", reportTotals.previous.advances, "", ""],
       ["Previous month summary", previousReportMonth, "", "Staff expenses", reportTotals.previous.expenses, "", ""],
       ...reportPeriod.ledger.flatMap((record) => [
@@ -1077,6 +1086,8 @@ export default function Home() {
         ["Payroll", selectedReportMonth, record.employeeName, "Net salary", record.netSalary, "", ""],
         ["Payroll", selectedReportMonth, record.employeeName, "Salary paid", record.totalPayments, "", ""],
         ["Payroll", selectedReportMonth, record.employeeName, "Advances", record.totalAdvances, "", ""],
+        ["Payroll", selectedReportMonth, record.employeeName, "Employee purchase deductions", record.purchaseDeduction, "", ""],
+        ["Payroll", selectedReportMonth, record.employeeName, "Purchase balance", record.totalPurchaseBalance, "", ""],
         ["Payroll", selectedReportMonth, record.employeeName, "Salary remaining", record.remainingSalary, "", ""],
       ]),
       ...reportPeriod.payments.map((record) => ["Payment", selectedReportMonth, record.employeeName, record.method, record.amount, record.date, record.status]),
@@ -1240,6 +1251,7 @@ export default function Home() {
             </div>
             <div className="overflow-x-auto">
 <table className="w-full min-w-[1050px] text-left text-sm"><thead className="bg-slate-50 text-xs font-medium text-slate-500"><tr><th className="px-6 py-3">Employee ID</th><th className="px-6 py-3">Employee</th><th className="px-6 py-3">Phone</th><th className="px-6 py-3">Role</th><th className="px-6 py-3">Joining date</th><th className="px-6 py-3">Leave allowance</th><th className="px-6 py-3">Monthly salary</th><th className="px-6 py-3">Status</th><th className="px-6 py-3">Actions</th></tr></thead><tbody className="divide-y">{filteredEmployees.map((employee) => <tr key={employee._id || employee.name}><td className="px-6 py-4 font-medium text-blue-700">{employee.employeeId || "Not set"}</td><td className="px-6 py-4 font-medium">{employee.name}</td><td className="px-6 py-4 text-slate-500">{employee.phone || "—"}</td><td className="px-6 py-4 text-slate-500">{employee.role}</td><td className="px-6 py-4 text-slate-500">{employee.joiningDate || "—"}</td><td className="px-6 py-4 text-slate-500">{employee.totalLeaveAllowance || 0} days</td><td className="px-6 py-4">{employee.amount}</td><td className="px-6 py-4">{employee.status}</td><td className="px-6 py-4"><div className="flex gap-2"><button type="button" onClick={() => editEmployee(employee)} className="rounded-lg border px-3 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50">Edit</button><button type="button" onClick={() => deleteEmployee(employee)} className="rounded-lg border border-rose-200 px-3 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50">Remove</button></div></td></tr>)}</tbody></table></div><div className="border-t p-4"><button onClick={() => setActive("Dashboard")} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Back to dashboard</button></div></div></section>}
+        {active === "Employee purchases" && <EmployeePurchases />}
         {active === "Attendance & leave" && <section className="mx-auto max-w-[1500px] p-4 sm:p-8"><div className="rounded-xl border bg-white shadow-sm shadow-slate-100">
           <div className="flex flex-col justify-between gap-4 border-b p-5 sm:flex-row sm:items-center sm:p-6">
             <div><h2 className="text-2xl font-semibold">Attendance & leave</h2><p className="mt-1 text-sm text-slate-500">Select an employee and click a date to view attendance details.</p></div>
@@ -1548,6 +1560,8 @@ export default function Home() {
                         <div><p className="text-xs text-slate-500">Unpaid leave</p><p className="mt-1 text-xl font-semibold">{record.unpaidLeaveDays} days</p></div>
                         <div><p className="text-xs text-slate-500">Leave deduction</p><p className="mt-1 text-xl font-semibold">₹{record.leaveDeduction.toLocaleString("en-IN")}</p></div>
                         <div><p className="text-xs text-slate-500">Paid incl. advances</p><p className="mt-1 text-xl font-semibold">₹{(record.totalPayments + record.totalAdvances).toLocaleString("en-IN")}</p></div>
+                        <div><p className="text-xs text-slate-500">Employee purchase deduction</p><p className="mt-1 text-xl font-semibold">₹{record.purchaseDeduction.toLocaleString("en-IN")}</p></div>
+                        <div><p className="text-xs text-slate-500">Purchase balance</p><p className="mt-1 text-xl font-semibold">₹{record.totalPurchaseBalance.toLocaleString("en-IN")}</p></div>
                         <div><p className="text-xs text-slate-500">Advance applied</p><p className="mt-1 text-xl font-semibold">₹{record.carryForwardDeduction.toLocaleString("en-IN")}</p></div>
                         <div><p className="text-xs text-slate-500">Advance to carry forward</p><p className="mt-1 text-xl font-semibold">₹{record.advanceBalance.toLocaleString("en-IN")}</p></div>
                         <div><p className="text-xs text-slate-500">Salary left</p><p className="mt-1 text-xl font-semibold">₹{record.remainingSalary.toLocaleString("en-IN")}</p></div>
@@ -1632,6 +1646,7 @@ export default function Home() {
                         <div className="rounded-xl border bg-emerald-50 p-4"><p className="text-sm text-slate-600">Salary paid</p><p className="mt-2 text-2xl font-semibold">₹{reportTotals.current.salaryPaid.toLocaleString("en-IN")}</p><p className="mt-1 text-xs text-slate-500">Previous: ₹{reportTotals.previous.salaryPaid.toLocaleString("en-IN")}</p></div>
                         <div className="rounded-xl border bg-amber-50 p-4"><p className="text-sm text-slate-600">Salary still due</p><p className="mt-2 text-2xl font-semibold">₹{reportTotals.current.salaryDue.toLocaleString("en-IN")}</p><p className="mt-1 text-xs text-slate-500">Previous: ₹{reportTotals.previous.salaryDue.toLocaleString("en-IN")}</p></div>
                         <div className="rounded-xl border bg-violet-50 p-4"><p className="text-sm text-slate-600">Advances</p><p className="mt-2 text-2xl font-semibold">₹{reportTotals.current.advances.toLocaleString("en-IN")}</p><p className="mt-1 text-xs text-slate-500">Previous: ₹{reportTotals.previous.advances.toLocaleString("en-IN")}</p></div>
+                        <div className="rounded-xl border bg-orange-50 p-4"><p className="text-sm text-slate-600">Employee purchase deductions</p><p className="mt-2 text-2xl font-semibold">₹{reportTotals.current.purchaseDeductions.toLocaleString("en-IN")}</p><p className="mt-1 text-xs text-slate-500">Previous: ₹{reportTotals.previous.purchaseDeductions.toLocaleString("en-IN")}</p></div>
                         <div className="rounded-xl border bg-rose-50 p-4"><p className="text-sm text-slate-600">Staff expenses</p><p className="mt-2 text-2xl font-semibold">₹{reportTotals.current.expenses.toLocaleString("en-IN")}</p><p className="mt-1 text-xs text-slate-500">Previous: ₹{reportTotals.previous.expenses.toLocaleString("en-IN")}</p></div>
                       </div>
                       <div className="grid gap-6 border-t p-6 lg:grid-cols-2">
@@ -1799,7 +1814,7 @@ export default function Home() {
           </form>
         </div>
       )}
-      {showPayroll && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4"><div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl"><div className="flex items-start justify-between"><div><h3 className="text-lg font-semibold">Generate monthly payroll</h3><p className="mt-1 text-sm text-slate-500">Create and save salary payments for this month.</p></div><button onClick={() => setShowPayroll(false)} aria-label="Close dialog" className="text-slate-400"><X size={18} /></button></div><div className="mt-6 rounded-lg border bg-slate-50 p-4"><div className="flex justify-between text-sm"><span className="text-slate-500">Payroll period</span><strong>{payrollMonth}</strong></div><div className="mt-3 flex justify-between text-sm"><span className="text-slate-500">Active employees</span><strong>{allEmployees.length} employees</strong></div><div className="mt-3 flex justify-between text-sm"><span className="text-slate-500">Estimated gross</span><strong>₹{totalSalary.toLocaleString("en-IN")}</strong></div><p className="mt-3 text-xs text-slate-500">Leave deductions and advances already paid will be deducted before payments are created. A second run for this month is blocked.</p></div><label className="mt-5 block text-sm font-medium text-slate-700">Payment method<select value={payrollPaymentMethod} onChange={(event) => setPayrollPaymentMethod(event.target.value)} className="mt-1 w-full rounded-lg border bg-white px-3 py-2 outline-none focus:border-blue-500"><option>Bank transfer</option><option>UPI</option><option>Cash</option></select></label><div className="mt-6 flex justify-end gap-3"><button onClick={() => setShowPayroll(false)} disabled={savingPayroll} className="rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-50">Cancel</button><button onClick={generatePayroll} disabled={savingPayroll || allEmployees.length === 0} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{savingPayroll ? "Creating..." : "Generate records"}</button></div></div></div>}
+      {showPayroll && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4"><div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl"><div className="flex items-start justify-between"><div><h3 className="text-lg font-semibold">Generate monthly payroll</h3><p className="mt-1 text-sm text-slate-500">Create and save salary payments for this month.</p></div><button onClick={() => setShowPayroll(false)} aria-label="Close dialog" className="text-slate-400"><X size={18} /></button></div><div className="mt-6 rounded-lg border bg-slate-50 p-4"><div className="flex justify-between text-sm"><span className="text-slate-500">Payroll period</span><strong>{payrollMonth}</strong></div><div className="mt-3 flex justify-between text-sm"><span className="text-slate-500">Active employees</span><strong>{allEmployees.length} employees</strong></div><div className="mt-3 flex justify-between text-sm"><span className="text-slate-500">Estimated gross</span><strong>₹{totalSalary.toLocaleString("en-IN")}</strong></div><p className="mt-3 text-xs text-slate-500">Leave deductions, advances, and outstanding employee purchases are deducted before payments are created. Purchase balances not covered by salary carry forward. A second run for this month is blocked.</p></div><label className="mt-5 block text-sm font-medium text-slate-700">Payment method<select value={payrollPaymentMethod} onChange={(event) => setPayrollPaymentMethod(event.target.value)} className="mt-1 w-full rounded-lg border bg-white px-3 py-2 outline-none focus:border-blue-500"><option>Bank transfer</option><option>UPI</option><option>Cash</option></select></label><div className="mt-6 flex justify-end gap-3"><button onClick={() => setShowPayroll(false)} disabled={savingPayroll} className="rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-50">Cancel</button><button onClick={generatePayroll} disabled={savingPayroll || allEmployees.length === 0} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{savingPayroll ? "Creating..." : "Generate records"}</button></div></div></div>}
       {panel && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4" onClick={() => setPanel(null)}><div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl" onClick={(event) => event.stopPropagation()}><div className="flex items-start justify-between"><div><h3 className="text-lg font-semibold">{panel}</h3><p className="mt-1 text-sm text-slate-500">{panel === "Notifications" ? "Attendance manager updates for your workspace." : `This workspace is ready for ${panel.toLowerCase()}.`}</p></div><button onClick={() => setPanel(null)} aria-label="Close panel" className="text-slate-400"><X size={18} /></button></div><div className="mt-6 max-h-[60vh] space-y-3 overflow-y-auto">{panel === "Notifications" ? <>{notificationError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{notificationError}</p>}{notifications.length === 0 ? <p className="rounded-lg border bg-slate-50 p-4 text-sm text-slate-600">{notificationError ? "Notifications could not be loaded." : "No new notifications."}</p> : notifications.map((notification) => <article key={notification._id} className={`rounded-lg border p-4 ${notification.readAt ? "bg-white" : "border-blue-200 bg-blue-50/50"}`}><div className="flex items-start justify-between gap-3"><div><h4 className="text-sm font-semibold text-slate-900">{notification.title}</h4><p className="mt-1 text-sm text-slate-600">{notification.message}</p><time className="mt-2 block text-xs text-slate-400">{new Date(notification.createdAt).toLocaleString("en-IN")}</time></div>{!notification.readAt && <span className="rounded-full bg-blue-100 px-2 py-1 text-[10px] font-semibold text-blue-700">New</span>}</div></article>)}</> : <div className="rounded-lg border bg-slate-50 p-4 text-sm text-slate-600">{panel === "Account" ? "Signed in as Akshita Jain, Super Admin." : "Use the navigation to continue managing this area."}</div>}</div><div className="mt-6 flex justify-end gap-3"><button onClick={() => setPanel(null)} className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700">Done</button>{panel === "Account" && <button onClick={logout} className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700">Log out</button>}</div></div></div>}
       {selectedEmployee && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4" onClick={() => setSelectedEmployee(null)}><div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl" onClick={(event) => event.stopPropagation()}><div className="flex items-start justify-between"><div><h3 className="text-lg font-semibold">{selectedEmployee.name}</h3><p className="mt-1 text-sm text-slate-500">{selectedEmployee.role}</p></div><button onClick={() => setSelectedEmployee(null)} aria-label="Close employee details" className="text-slate-400"><X size={18} /></button></div><div className="mt-6 grid grid-cols-2 gap-3 rounded-lg border bg-slate-50 p-4 text-sm"><span className="text-slate-500">Phone</span><strong className="text-right">{selectedEmployee.phone || "—"}</strong><span className="text-slate-500">Joining date</span><strong className="text-right">{selectedEmployee.joiningDate || "—"}</strong><span className="text-slate-500">Leave allowance</span><strong className="text-right">{selectedEmployee.totalLeaveAllowance || 0} days</strong><span className="text-slate-500">Unpaid leave</span><strong className="text-right">{selectedEmployee.unpaidLeaveDays || 0} days</strong><span className="text-slate-500">Leave deduction</span><strong className="text-right">₹{(selectedEmployee.leaveDeduction || 0).toLocaleString("en-IN")}</strong><span className="text-slate-500">Net salary</span><strong className="text-right">{selectedEmployee.amount}</strong><span className="text-slate-500">Status</span><strong className="text-right">{selectedEmployee.status}</strong></div><div className="mt-6 flex justify-end"><button onClick={() => setSelectedEmployee(null)} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white">Close</button></div></div></div>}
       {toast && <div role="status" className="fixed bottom-5 right-5 z-[60] rounded-lg bg-slate-900 px-4 py-3 text-sm text-white shadow-lg">{toast}</div>}

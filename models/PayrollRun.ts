@@ -8,6 +8,16 @@ const payrollRunSchema = new Schema(
     grossSalary: { type: Number, required: true, min: 0 },
     leaveDeduction: { type: Number, required: true, min: 0 },
     advancesPaid: { type: Number, required: true, min: 0 },
+    totalPurchaseDeductions: { type: Number, min: 0, default: 0 },
+    employeePurchaseDeductions: {
+      type: [{
+        employeePurchaseId: { type: Schema.Types.ObjectId, ref: "EmployeePurchase", required: true },
+        employeeId: { type: Schema.Types.ObjectId, ref: "Employee", required: true },
+        employeeName: { type: String, required: true },
+        amount: { type: Number, required: true, min: 0 },
+      }],
+      default: [],
+    },
     totalPayable: { type: Number, required: true, min: 0 },
     employeeCarryForwards: {
       type: [{
